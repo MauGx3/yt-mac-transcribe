@@ -160,18 +160,20 @@ final class TranscriptionQueueTests: XCTestCase {
         XCTAssertEqual(queue.items.map(\.status), [.cancelled, .done])
     }
 
-    func testReorderAndRemove() async {
+    func testReorderAndRemove() async throws {
         let runner = QueueStubRunner()
         runner.hanging = [a]
         let queue = makeQueue(runner)
         await queue.add(urls: [a, b, c], origin: .batch)
-        queue.moveToTop(queue.items[2])
+        try await waitFor { queue.current?.url == self.a }
+        func item(_ url: String) -> QueueItem { queue.items.first { $0.url == url }! }
+        queue.moveToTop(item(c))
         XCTAssertEqual(queue.items.map(\.url), [c, a, b])
-        queue.move(queue.items[0], by: 1)
+        queue.move(item(c), by: 1)
         XCTAssertEqual(queue.items.map(\.url), [a, c, b])
         // The running item cannot be removed; a waiting one can.
-        queue.remove(queue.items[0])
-        queue.remove(queue.items[2])
+        queue.remove(item(a))
+        queue.remove(item(b))
         XCTAssertEqual(queue.items.map(\.url), [a, c])
         queue.stop()
         await queue.waitUntilIdle()
@@ -216,7 +218,10 @@ final class TranscriptionQueueTests: XCTestCase {
     private func waitFor(_ condition: @escaping @MainActor () -> Bool, timeout: TimeInterval = 2) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
-            if Date() > deadline { throw XCTSkip("condition not met in time") }
+            if Date() > deadline {
+                XCTFail("condition not met in time")
+                throw CancellationError()
+            }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
     }
