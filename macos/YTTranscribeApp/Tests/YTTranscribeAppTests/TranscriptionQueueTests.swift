@@ -54,7 +54,7 @@ final class TranscriptionQueueTests: XCTestCase {
     private let b = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
     private let c = "https://www.youtube.com/watch?v=ccccccccccc"
 
-    private func makeQueue(_ runner: QueueStubRunner, library: LibraryStore? = LibraryStore(fileURL: nil), fileURL: URL? = nil)
+    private func makeQueue(_ runner: QueueStubRunner, library: LibraryStore? = nil, fileURL: URL? = nil)
         -> TranscriptionQueue
     {
         TranscriptionQueue(settings: .defaults, runner: runner, library: library, fileURL: fileURL, delayNanoseconds: 0)
