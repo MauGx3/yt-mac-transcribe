@@ -10,14 +10,7 @@ final class TranscriptionViewModel {
         case awaitingReviewChoice(TranscriptFiles)
         case rewriting
         case completed(TranscriptFiles)
-        case completedBatch(BatchSummary)
         case failed(String)
-    }
-
-    struct BatchSummary: Equatable {
-        let kind: RunKind
-        let requested: Int
-        let files: [TranscriptFiles]
     }
 
     private(set) var state: State = .idle
@@ -32,15 +25,21 @@ final class TranscriptionViewModel {
     private let library: LibraryStore?
     /// One-click install of the built-in AI enhancement.
     let enhancement: EnhancementInstaller
+    /// Playlists and lists of links, one video at a time.
+    let queue: TranscriptionQueue
 
     /// `library == nil` disables history (used by tests and previews).
+    /// `queueFileURL == nil` keeps the queue in memory only.
     init(settings: AppSettings, runner: any TranscriptionRunning = TranscriptionRunner(), library: LibraryStore? = nil,
-         enhancement: EnhancementInstaller? = nil) {
+         enhancement: EnhancementInstaller? = nil, queueFileURL: URL? = nil, queueDelayNanoseconds: UInt64 = 1_000_000_000) {
         self.settings = settings
         self.formats = settings.effectiveFormats
         self.runner = runner
         self.library = library
         self.enhancement = enhancement ?? EnhancementInstaller()
+        self.queue = TranscriptionQueue(
+            settings: settings, runner: runner, library: library, fileURL: queueFileURL,
+            delayNanoseconds: queueDelayNanoseconds)
     }
 
     /// Installs the built-in AI enhancement and, unless another rewrite
@@ -58,6 +57,7 @@ final class TranscriptionViewModel {
         guard enhancement.setup.isInstalled else { return }
         settings.rewriteCommand = enhancement.setup.command
         settings.persist(to: defaults)
+        queue.settings = settings
     }
 
     /// Removes the built-in AI enhancement, and turns enhancement off if it was in use.
@@ -67,12 +67,14 @@ final class TranscriptionViewModel {
         if wasInUse {
             settings.rewriteCommand = []
             settings.persist(to: defaults)
+            queue.settings = settings
         }
     }
 
     func updateSettings(_ settings: AppSettings) {
         self.settings = settings
         formats = settings.effectiveFormats
+        queue.settings = settings
     }
 
     /// Chooses the output formats for later runs and remembers the choice.
@@ -80,39 +82,7 @@ final class TranscriptionViewModel {
         settings.formats = OutputFormat.normalized(newFormats)
         formats = settings.formats
         settings.persist()
-    }
-
-    /// Transcribes several videos, or every video of a playlist.
-    func beginBatch(urls: [String], playlist: Bool) {
-        let operationID = replaceActiveOperation()
-        activeTask = Task { await runBatch(urls: urls, playlist: playlist, operationID: operationID) }
-    }
-
-    func startBatch(urls: [String], playlist: Bool) async {
-        await runBatch(urls: urls, playlist: playlist, operationID: replaceActiveOperation())
-    }
-
-    private func runBatch(urls: [String], playlist: Bool, operationID: UUID) async {
-        guard isCurrent(operationID) else { return }
-        guard !urls.isEmpty else {
-            finish(operationID, with: .failed("Enter at least one URL."))
-            return
-        }
-        activeURL = nil
-        activeRecordID = nil
-        state = .transcribing
-        let kind: RunKind = playlist ? .playlist : .batch
-        do {
-            let groups = try await runner.transcribeMany(urls: urls, playlist: playlist, settings: settings)
-            // The files exist even if the run was cancelled meanwhile, so
-            // they belong in the library either way.
-            for group in groups {
-                library?.add(TranscriptRecord.make(files: group, sourceURL: urls[0], kind: kind))
-            }
-            finish(operationID, with: .completedBatch(BatchSummary(kind: kind, requested: urls.count, files: groups)))
-        } catch {
-            finish(operationID, with: .failed(error.localizedDescription))
-        }
+        queue.settings = settings
     }
 
     // [AI-GENERATED] Chatbox agent (claude-opus-5-5); pending human review.

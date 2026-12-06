@@ -247,6 +247,9 @@ window around the same tool:
 
 - **Transcribe:** paste one video link, a playlist, or a list of links.
   Choose the output formats from the toolbar and click **Transcribe**.
+  Playlists and lists go into a queue that runs one video at a time. Each
+  video shows its own status, you can cancel, retry, reorder or remove it, and
+  each finished transcript lands in the Library straight away.
 - **Library:** every transcript you've made, searchable by title, link, or
   the words in the transcript. **Needs Review** in the sidebar lists enhanced
   transcripts you haven't reviewed yet.
@@ -360,6 +363,8 @@ Which videos
       --batch FILE         read URLs from a file (one per line, # for comments)
       --playlist           expand playlist URLs into their videos
       --list-tracks        list a video's caption tracks and exit
+      --list-playlist      print each playlist video as "URL<TAB>title" and exit
+      --name-with-id       name a single video's file "Title [VIDEO_ID].ext"
 
 Local transcription
       --asr {never,auto,always}

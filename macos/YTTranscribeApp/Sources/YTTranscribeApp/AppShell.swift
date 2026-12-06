@@ -45,6 +45,7 @@ struct RootView: View {
             List(selection: $selection) {
                 Section {
                     row(.transcribe)
+                        .badge(model.queue.waitingCount)
                 }
                 Section("Library") {
                     row(.library)
