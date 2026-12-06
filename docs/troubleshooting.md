@@ -212,6 +212,10 @@ details.
 links that didn't work and exits with code `3`. Re-run just those links. If most failures mention 429, see
 [HTTP 429](#http-429-youtube-is-throttling-you).
 
+In the Mac app, failed videos stay in the queue with the reason. Right-click one
+and choose **Copy Error Details** to see the full message, then click
+**Retry Failed** to run only those videos again.
+
 ## Mac app problems
 
 - **"ytt not found":** the app normally uses its own built-in copy. If you set a
