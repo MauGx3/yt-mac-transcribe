@@ -82,6 +82,12 @@ class ValidateURLTests(unittest.TestCase):
             with self.assertRaises(InvalidURL, msg=bad):
                 validate_url(bad)
 
+    def test_malformed_url_is_an_invalid_url(self):
+        for bad in ("http://[bad", "https://[youtube.com/x", "[bad"):
+            with self.assertRaises(InvalidURL) as ctx:
+                validate_url(bad)
+            self.assertIn("not a YouTube URL", str(ctx.exception), msg=bad)
+
 
 class YtDlpArgvTests(unittest.TestCase):
     def setUp(self):
@@ -123,8 +129,14 @@ class YtDlpArgvTests(unittest.TestCase):
 
 class BatchFileTests(unittest.TestCase):
     def test_option_lines_in_batch_file_are_skipped(self):
+        self.assert_line_is_skipped("--exec=touch /tmp/pwned")
+
+    def test_malformed_line_does_not_abort_the_batch(self):
+        self.assert_line_is_skipped("http://[bad")
+
+    def assert_line_is_skipped(self, line):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
-            fh.write("--exec=touch /tmp/pwned\nhttps://youtu.be/aircAruvnKk\n")
+            fh.write(line + "\nhttps://youtu.be/aircAruvnKk\n")
         self.addCleanup(os.unlink, fh.name)
         calls = []
 

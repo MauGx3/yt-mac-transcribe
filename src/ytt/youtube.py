@@ -73,7 +73,10 @@ def validate_url(raw: str) -> str:
         return "https://www.youtube.com/playlist?list=%s" % url
     if not _SCHEME_RE.match(url):
         url = "https://" + (url[2:] if url.startswith("//") else url)
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError as exc:  # e.g. "http://[bad"
+        raise InvalidURL("not a YouTube URL: %r" % url) from exc
     host = (parts.hostname or "").lower()
     if parts.scheme not in ("http", "https") or not any(
         host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS
