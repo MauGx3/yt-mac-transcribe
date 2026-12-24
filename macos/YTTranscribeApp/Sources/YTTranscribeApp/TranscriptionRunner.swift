@@ -37,8 +37,11 @@ enum TranscriptionRunnerError: LocalizedError {
 protocol TranscriptionRunning {
     func transcribe(url: String, settings: AppSettings) async throws -> TranscriptFiles
     func review(url: String, settings: AppSettings) async throws -> TranscriptFiles
-    /// Batch or playlist run. Returns one entry per video that produced output.
-    func transcribeMany(urls: [String], playlist: Bool, settings: AppSettings) async throws -> [TranscriptFiles]
+    /// One queue item: like `transcribe`, but named `Title [videoid]` so
+    /// videos with the same title never overwrite each other.
+    func transcribeQueued(url: String, settings: AppSettings) async throws -> TranscriptFiles
+    /// The videos of a playlist, in order, without transcribing anything.
+    func playlistEntries(url: String, settings: AppSettings) async throws -> [PlaylistEntry]
 }
 
 struct TranscriptionRunner: TranscriptionRunning {
@@ -87,15 +90,6 @@ struct TranscriptionRunner: TranscriptionRunning {
         return TranscriptFiles(original: original, reviewed: reviewed, extras: extras, review: review)
     }
 
-    /// Batch and playlist runs print `formatCount` paths per successful video.
-    static func groups(from paths: [URL], formatCount: Int) -> [TranscriptFiles] {
-        let count = max(1, formatCount)
-        return stride(from: 0, to: paths.count, by: count).map { start in
-            let chunk = Array(paths[start..<min(start + count, paths.count)])
-            return TranscriptFiles(original: chunk[0], extras: Array(chunk.dropFirst()))
-        }
-    }
-
     static func arguments(for mode: TranscriptionMode, url: String, settings: AppSettings) -> [String] {
         var args = [url, "-f"] + settings.effectiveFormats.map(\.rawValue)
             + ["-o", settings.outputDirectory.path] + asrArguments(settings)
@@ -105,14 +99,24 @@ struct TranscriptionRunner: TranscriptionRunning {
         return args
     }
 
-    /// Reviewed copies are not produced for batch runs, so no rewrite flags.
-    /// `ytt` exit code for a batch or playlist where some videos failed.
-    static let partialFailureStatus: Int32 = 3
+    /// Queue items are transcribed one video per run, without rewrite flags.
+    static func queuedArguments(url: String, settings: AppSettings) -> [String] {
+        arguments(for: .transcribe, url: url, settings: settings) + ["--name-with-id"]
+    }
 
-    static func batchArguments(urls: [String], playlist: Bool, settings: AppSettings) -> [String] {
-        (playlist ? ["--playlist"] : []) + urls
-            + ["-f"] + settings.effectiveFormats.map(\.rawValue) + ["-o", settings.outputDirectory.path]
-            + asrArguments(settings)
+    static func playlistArguments(url: String) -> [String] {
+        [url, "--list-playlist"]
+    }
+
+    /// Parses `URL<TAB>title` lines printed by `ytt --list-playlist`.
+    static func playlistEntries(from output: String) -> [PlaylistEntry] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            let url = parts[0].trimmingCharacters(in: .whitespaces)
+            guard !url.isEmpty else { return nil }
+            let title = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+            return PlaylistEntry(url: url, title: title)
+        }
     }
 
     /// Speech engine and model, used when a video has no usable captions.
@@ -135,18 +139,23 @@ struct TranscriptionRunner: TranscriptionRunning {
         return TranscriptFiles(original: output.original, reviewed: reviewed, extras: output.extras, review: output.review)
     }
 
-    func transcribeMany(urls: [String], playlist: Bool, settings: AppSettings) async throws -> [TranscriptFiles] {
-        guard !urls.isEmpty else { throw TranscriptionRunnerError.missingOutput }
-        // A batch where only some videos failed still wrote the others, so
-        // keep them; the summary shows how many of the requested URLs worked.
-        let paths = try await outputPaths(
-            arguments: Self.batchArguments(urls: urls, playlist: playlist, settings: settings),
-            settings: settings,
-            acceptedStatuses: [0, Self.partialFailureStatus]
-        )
-        let groups = Self.groups(from: paths, formatCount: settings.effectiveFormats.count)
-        guard !groups.isEmpty else { throw TranscriptionRunnerError.missingOutput }
-        return groups
+    func transcribeQueued(url: String, settings: AppSettings) async throws -> TranscriptFiles {
+        let paths = try await outputPaths(arguments: Self.queuedArguments(url: url, settings: settings), settings: settings)
+        return try Self.files(from: paths, mode: .transcribe, formatCount: settings.effectiveFormats.count)
+    }
+
+    func playlistEntries(url: String, settings: AppSettings) async throws -> [PlaylistEntry] {
+        let result: ProcessResult
+        do {
+            result = try await Self.execute(executable: settings.yttExecutable, arguments: Self.playlistArguments(url: url))
+        } catch is CancellationError {
+            throw TranscriptionRunnerError.cancelled
+        }
+        guard result.status == 0 else {
+            throw TranscriptionRunnerError.commandFailed(
+                status: result.status, detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return Self.playlistEntries(from: result.stdout)
     }
 
     private func run(_ mode: TranscriptionMode, url: String, settings: AppSettings) async throws -> TranscriptFiles {
@@ -155,7 +164,7 @@ struct TranscriptionRunner: TranscriptionRunning {
     }
 
     /// Runs `ytt` and returns the existing files it printed on stdout.
-    private func outputPaths(arguments: [String], settings: AppSettings, acceptedStatuses: Set<Int32> = [0]) async throws -> [URL] {
+    private func outputPaths(arguments: [String], settings: AppSettings) async throws -> [URL] {
         try FileManager.default.createDirectory(at: settings.outputDirectory, withIntermediateDirectories: true)
         let result: ProcessResult
         do {
@@ -164,7 +173,7 @@ struct TranscriptionRunner: TranscriptionRunning {
         } catch is CancellationError {
             throw TranscriptionRunnerError.cancelled
         }
-        guard acceptedStatuses.contains(result.status) else {
+        guard result.status == 0 else {
             throw TranscriptionRunnerError.commandFailed(status: result.status, detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return result.stdout

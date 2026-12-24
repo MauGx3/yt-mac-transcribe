@@ -37,24 +37,22 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(record.formats, ["txt", "srt"])
     }
 
-    func testBatchArgumentsPassURLsFormatsAndPlaylistFlag() {
+    func testQueuedArgumentsTranscribeOneVideoNamedWithItsID() {
         var settings = AppSettings(yttExecutable: URL(fileURLWithPath: "/usr/bin/true"), rewriteCommand: [], outputDirectory: URL(fileURLWithPath: "/tmp/out"))
         settings.formats = [.srt, .txt]
         XCTAssertEqual(
-            TranscriptionRunner.batchArguments(urls: ["u1", "u2"], playlist: false, settings: settings),
-            ["u1", "u2", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en"]
+            TranscriptionRunner.queuedArguments(url: "u1", settings: settings),
+            ["u1", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en", "--name-with-id"]
         )
-        XCTAssertEqual(
-            TranscriptionRunner.batchArguments(urls: ["list"], playlist: true, settings: settings),
-            ["--playlist", "list", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en"]
-        )
+        XCTAssertEqual(TranscriptionRunner.playlistArguments(url: "list"), ["list", "--list-playlist"])
     }
 
-    func testGroupsSplitPathsPerVideo() {
-        let paths = ["a.txt", "a.srt", "b.txt", "b.srt"].map { URL(fileURLWithPath: "/tmp/\($0)") }
-        let groups = TranscriptionRunner.groups(from: paths, formatCount: 2)
-        XCTAssertEqual(groups.map(\.original.lastPathComponent), ["a.txt", "b.txt"])
-        XCTAssertEqual(groups.map { $0.extras.map(\.lastPathComponent) }, [["a.srt"], ["b.srt"]])
+    func testPlaylistEntriesParseURLAndTitle() {
+        let output = "https://www.youtube.com/watch?v=aaaaaaaaaaa\tFirst\n\nhttps://www.youtube.com/watch?v=bbbbbbbbbbb\t\n"
+        XCTAssertEqual(TranscriptionRunner.playlistEntries(from: output), [
+            PlaylistEntry(url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "First"),
+            PlaylistEntry(url: "https://www.youtube.com/watch?v=bbbbbbbbbbb", title: ""),
+        ])
     }
 
     func testReviewWithMultipleFormatsPicksFirstRewrittenFile() throws {
@@ -102,30 +100,6 @@ final class LibraryTests: XCTestCase {
         await model.acceptReview()
         XCTAssertEqual(library.records.count, 1)
         XCTAssertEqual(library.records[0].reviewed, reviewed)
-    }
-
-    @MainActor
-    func testBatchRecordsEveryVideoAndReportsSummary() async {
-        let runner = StubRunner()
-        runner.batchResult = [
-            TranscriptFiles(original: URL(fileURLWithPath: "/tmp/A [aaaaaaaaaaa].txt")),
-            TranscriptFiles(original: URL(fileURLWithPath: "/tmp/B [bbbbbbbbbbb].txt")),
-        ]
-        let library = LibraryStore(fileURL: nil)
-        let model = TranscriptionViewModel(settings: AppSettings.defaults, runner: runner, library: library)
-        await model.startBatch(urls: ["u1", "u2", "u3"], playlist: false)
-        XCTAssertEqual(library.records.count, 2)
-        XCTAssertEqual(runner.batchCalls.first?.urls, ["u1", "u2", "u3"])
-        guard case let .completedBatch(summary) = model.state else { return XCTFail("Expected batch summary") }
-        XCTAssertEqual(summary.requested, 3)
-        XCTAssertEqual(summary.files.count, 2)
-    }
-
-    @MainActor
-    func testEmptyBatchFails() async {
-        let model = TranscriptionViewModel(settings: AppSettings.defaults, runner: StubRunner())
-        await model.startBatch(urls: [], playlist: false)
-        guard case .failed = model.state else { return XCTFail("Expected failure") }
     }
 
     @MainActor

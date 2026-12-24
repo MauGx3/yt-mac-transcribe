@@ -49,20 +49,17 @@ final class TranscriptionRunnerTests: XCTestCase {
         }
     }
 
-    func testBatchKeepsWrittenFilesWhenSomeVideosFail() async throws {
+    func testPlaylistEntriesRunYttListPlaylist() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temp) }
-        let written = temp.appendingPathComponent("good.txt")
-        try "text".write(to: written, atomically: true, encoding: .utf8)
-        let script = temp.appendingPathComponent("partial-ytt")
-        try "#!/bin/sh\necho '\(written.path)'\necho 'one video failed' >&2\nexit 3\n"
+        let script = temp.appendingPathComponent("list-ytt")
+        try "#!/bin/sh\n[ \"$2\" = --list-playlist ] || exit 9\nprintf 'https://www.youtube.com/watch?v=aaaaaaaaaaa\\tOne\\n'\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let settings = AppSettings(yttExecutable: script, rewriteCommand: [], outputDirectory: temp)
-        let groups = try await TranscriptionRunner().transcribeMany(
-            urls: ["https://example.invalid/a", "https://example.invalid/b"], playlist: false, settings: settings)
-        XCTAssertEqual(groups.map(\.original.lastPathComponent), ["good.txt"])
+        let entries = try await TranscriptionRunner().playlistEntries(url: "https://example.invalid/list", settings: settings)
+        XCTAssertEqual(entries, [PlaylistEntry(url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "One")])
     }
 
     func testSingleVideoStillFailsOnPartialExitCode() async throws {

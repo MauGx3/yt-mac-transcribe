@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- macOS app: playlists and lists of links now run as a queue, one video at a
+  time, with per-video status, cancel, retry, reorder and remove, overall
+  progress, Stop/Resume, and import of a `--batch` text file. Each finished
+  video joins the Library at once. Unfinished videos are kept across restarts.
+- `ytt --list-playlist` prints a playlist's videos as `URL<TAB>title` without
+  transcribing, and `--name-with-id` names a single video's output
+  `Title [VIDEO_ID].ext`. The app uses both for its queue.
+
 - `ytt demo`: benchmarks speech-to-text engines and models and MLX-LM cleanup
   models on a copyright-free sample voiced on the Mac, recommends a model for
   each, and saves the choice to `~/.config/ytt/config.json` as the new

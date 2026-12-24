@@ -113,6 +113,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--playlist", action="store_true", help="expand playlist URLs into individual videos"
     )
+    p.add_argument(
+        "--list-playlist",
+        action="store_true",
+        help="print each playlist video as 'URL<TAB>title', one per line, and exit "
+        "(nothing is transcribed)",
+    )
+    p.add_argument(
+        "--name-with-id",
+        action="store_true",
+        help="name output 'Title [VIDEO_ID].ext' even for a single video, "
+        "as batch and playlist runs do",
+    )
     p.add_argument("-q", "--quiet", action="store_true", help="suppress progress output")
     p.add_argument("-v", "--verbose", action="store_true", help="show debug detail")
     p.add_argument(
@@ -474,6 +486,27 @@ def _render_raw(t: Transcript, fmt: str, timestamps: bool) -> str:
     return t.plain_text() + "\n"
 
 
+def list_playlists(urls: List[str], yt_probe, log: Log) -> int:
+    """Print ``URL<TAB>title`` for every video of every playlist in ``urls``.
+
+    The macOS app uses this to turn a playlist into one queue item per video
+    before anything is transcribed. Exits 1 when no playlist could be read.
+    """
+    found = 0
+    for url in urls:
+        try:
+            entries = yt_probe.playlist_entries(url)
+        except Exception as exc:
+            log.error("could not read playlist %s: %s" % (url, exc))
+            continue
+        for vid, title in entries:
+            # Tabs and newlines in a title would break the one-line format.
+            clean = " ".join(title.split())
+            print("https://www.youtube.com/watch?v=%s\t%s" % (vid, clean))
+            found += 1
+    return 0 if found else 1
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     raw = sys.argv[1:] if argv is None else list(argv)
     if raw and raw[0] == "demo":
@@ -535,6 +568,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         log.error(str(exc))
         return 2
 
+    if args.list_playlist:
+        return list_playlists(urls, yt_probe, log)
+
     expanded: List[str] = []
     for url in urls:
         if args.playlist or ("list=" in url and "watch?v=" not in url):
@@ -562,7 +598,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         succeeded = False
         for attempt in range(attempts):
             try:
-                transcript, paths = process_one(url, args, log, multi, cache)
+                transcript, paths = process_one(url, args, log, multi or args.name_with_id, cache)
                 # --list-tracks returns no transcript but is still a success.
                 succeeded = transcript is not None or args.list_tracks
                 break
