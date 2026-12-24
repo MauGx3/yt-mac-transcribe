@@ -150,6 +150,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(store.records.map(\.title), ["Good"])
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         XCTAssertTrue(names.contains { $0.hasPrefix("library.corrupt-") }, "\(names)")
-        XCTAssertFalse(names.contains("library.json"))
+        // The recovered records are saved at once, so a relaunch still has them.
+        XCTAssertTrue(names.contains("library.json"), "\(names)")
+        XCTAssertEqual(LibraryStore(fileURL: file).records.map(\.title), ["Good"])
     }
 }

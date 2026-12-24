@@ -174,6 +174,10 @@ final class LibraryStore {
         // aside so the next save cannot overwrite the user's history.
         records = (try? decoder.decode([LossyRecord].self, from: data))?.compactMap(\.record) ?? []
         Self.moveAside(fileURL)
+        // Save the recovered records now, or a quit before the next change
+        // would lose them. Not if the move failed: that would overwrite the
+        // only copy of the damaged file.
+        if !records.isEmpty, !FileManager.default.fileExists(atPath: fileURL.path) { save() }
     }
 
     /// Decodes one record, or nil when that entry is damaged.
