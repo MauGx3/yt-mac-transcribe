@@ -10,7 +10,8 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from ytt import cli
-from ytt.youtube import parse_playlist_entries
+from ytt.util import Log
+from ytt.youtube import YouTube, parse_playlist_entries
 
 
 class TestParsePlaylistEntries(unittest.TestCase):
@@ -26,6 +27,35 @@ class TestParsePlaylistEntries(unittest.TestCase):
             parse_playlist_entries("abcdefghijk\tNA\ncdefghijklm\n"),
             [("abcdefghijk", ""), ("cdefghijklm", "")],
         )
+
+
+class TestPlaylistCommands(unittest.TestCase):
+    """Run the real playlist methods; only the subprocess is faked.
+
+    Mocking the whole YouTube class hides a mismatch between ``_run()``'s
+    signature and its playlist callers.
+    """
+
+    URL = "https://www.youtube.com/playlist?list=PL1"
+
+    def run_method(self, name, stdout):
+        with mock.patch("shutil.which", return_value="/usr/bin/yt-dlp"):
+            yt = YouTube(Log(quiet=True))
+        done = mock.Mock(returncode=0, stdout=stdout, stderr="")
+        with mock.patch("subprocess.run", return_value=done) as run:
+            result = getattr(yt, name)(self.URL)
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[-2:], ["--", self.URL])
+        self.assertIn("--flat-playlist", cmd[:-2])
+        return result
+
+    def test_playlist_entries(self):
+        self.assertEqual(
+            self.run_method("playlist_entries", "abcdefghijk\tOne\n"), [("abcdefghijk", "One")]
+        )
+
+    def test_playlist_ids(self):
+        self.assertEqual(self.run_method("playlist_ids", "abcdefghijk\n"), ["abcdefghijk"])
 
 
 class TestListPlaylist(unittest.TestCase):
