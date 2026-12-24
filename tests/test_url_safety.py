@@ -32,6 +32,42 @@ class ValidateURLTests(unittest.TestCase):
     def test_bare_video_id_becomes_watch_url(self):
         self.assertEqual(validate_url("aircAruvnKk"), "https://www.youtube.com/watch?v=aircAruvnKk")
 
+    def test_links_without_a_scheme_get_https(self):
+        for raw in (
+            "youtu.be/aircAruvnKk",
+            "youtube.com/watch?v=aircAruvnKk",
+            "www.youtube.com/watch?v=aircAruvnKk&t=30s",
+            "m.youtube.com/playlist?list=PLabc",
+        ):
+            self.assertEqual(validate_url(raw), "https://" + raw)
+        self.assertEqual(validate_url("//youtu.be/aircAruvnKk"), "https://youtu.be/aircAruvnKk")
+
+    def test_bare_playlist_id_becomes_playlist_url(self):
+        for raw in (
+            "PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi",
+            "UUYO_jab_esuFRV4b17AJtAw",
+            "OLAK5uy_kFMwJ3KJNOJ1TBCXbWDSmTHuxcqjVPGGg",
+            "RDaircAruvnKk",
+            "WL",
+        ):
+            self.assertEqual(validate_url(raw), "https://www.youtube.com/playlist?list=" + raw)
+
+    def test_rejects_unsafe_values_without_a_scheme(self):
+        for bad in (
+            "-youtu.be/aircAruvnKk",
+            "--exec=youtu.be/aircAruvnKk",
+            "-PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi",
+            "evil.example/youtu.be/aircAruvnKk",
+            "youtube.com.evil.example/x",
+            "youtube.com@evil.example/x",
+            "file:/etc/passwd",
+            "/etc/passwd",
+            "PLshort",
+            "hello world",
+        ):
+            with self.assertRaises(InvalidURL, msg=bad):
+                validate_url(bad)
+
     def test_rejects_options_and_other_hosts(self):
         for bad in (
             "--exec=touch /tmp/pwned",
