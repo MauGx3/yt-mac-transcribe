@@ -215,6 +215,20 @@ final class TranscriptionQueueTests: XCTestCase {
         XCTAssertFalse(TranscriptionQueue.isPlaylistURL("https://www.youtube.com/watch?v=abc&list=PL1"))
     }
 
+    /// Same bare IDs as `_PLAYLIST_ID_RE` in `src/ytt/youtube.py`.
+    func testBarePlaylistIDsArePlaylists() {
+        for prefix in ["PL", "LL", "EC", "UU", "FL", "RD", "UL", "TL", "PU", "OLAK5uy_"] {
+            XCTAssertTrue(TranscriptionQueue.isPlaylistURL(prefix + "abcDEF12_-"), prefix)
+            XCTAssertFalse(TranscriptionQueue.isPlaylistURL(prefix + "abcDEF12_"), prefix)
+        }
+        for id in ["RDMM", "WL", "LL", "LM", " PLabcDEF12_-\n"] {
+            XCTAssertTrue(TranscriptionQueue.isPlaylistURL(id), id)
+        }
+        for other in ["", "PL", "abc123DEF45", "PLabcDEF123", "plabcDEF12_-", "PLabcDEF12_-!", "xPLabcDEF12_-"] {
+            XCTAssertFalse(TranscriptionQueue.isPlaylistURL(other), other)
+        }
+    }
+
     private func waitFor(_ condition: @escaping @MainActor () -> Bool, timeout: TimeInterval = 2) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {

@@ -334,9 +334,17 @@ final class TranscriptionQueue {
         items.firstIndex { $0.id == id }
     }
 
-    /// Same rule as `ytt`: a `list=` link without `watch?v=` is a playlist.
+    /// The bare playlist IDs `ytt` accepts. Keep in step with
+    /// `_PLAYLIST_ID_RE` in `src/ytt/youtube.py`.
+    private static let playlistIDPattern =
+        "^(?:(?:PL|LL|EC|UU|FL|RD|UL|TL|PU|OLAK5uy_)[A-Za-z0-9_-]{10,}|RDMM|WL|LL|LM)$"
+
+    /// Same rule as `ytt`: a bare playlist ID, or a `list=` link without
+    /// `watch?v=`, is a playlist.
     static func isPlaylistURL(_ url: String) -> Bool {
-        url.contains("list=") && !url.contains("watch?v=")
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: playlistIDPattern, options: .regularExpression) != nil { return true }
+        return url.contains("list=") && !url.contains("watch?v=")
     }
 
     /// The video ID when the link has one, so `youtu.be/x` and
