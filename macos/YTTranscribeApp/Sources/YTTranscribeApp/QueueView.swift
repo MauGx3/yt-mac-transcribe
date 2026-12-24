@@ -6,6 +6,8 @@ import SwiftUI
 /// and one row per video.
 struct QueueCard: View {
     let queue: TranscriptionQueue
+    /// True while a single video runs; the queue must not start alongside it.
+    var isBusy = false
     var showLibrary: () -> Void = {}
 
     var body: some View {
@@ -27,7 +29,7 @@ struct QueueCard: View {
                 Divider()
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(queue.items) { item in
-                        QueueRow(queue: queue, item: item)
+                        QueueRow(queue: queue, item: item, isBusy: isBusy)
                         if item.id != queue.items.last?.id {
                             Divider().padding(.leading, 30)
                         }
@@ -75,9 +77,11 @@ struct QueueCard: View {
                     .keyboardShortcut(.cancelAction)
             } else if queue.waitingCount > 0 {
                 Button("Resume") { queue.start() }
+                    .disabled(isBusy)
             }
             if queue.failedCount > 0 {
                 Button("Retry Failed") { queue.retryFailed() }
+                    .disabled(isBusy)
             }
             if queue.doneCount > 0 {
                 Button("Open Library", action: showLibrary)
@@ -96,6 +100,7 @@ struct QueueCard: View {
 private struct QueueRow: View {
     let queue: TranscriptionQueue
     let item: QueueItem
+    let isBusy: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -157,6 +162,7 @@ private struct QueueRow: View {
                 iconButton("Remove", systemImage: "trash") { queue.remove(item) }
             case .failed, .cancelled:
                 iconButton("Retry", systemImage: "arrow.clockwise") { queue.retry(item) }
+                    .disabled(isBusy)
                 iconButton("Remove", systemImage: "trash") { queue.remove(item) }
             case .done:
                 if let file = item.files.first {
@@ -188,6 +194,7 @@ private struct QueueRow: View {
         }
         if item.canRetry {
             Button("Retry") { queue.retry(item) }
+                .disabled(isBusy)
         }
         if item.status == .running || item.status == .queued {
             Button("Cancel") { queue.cancel(item) }

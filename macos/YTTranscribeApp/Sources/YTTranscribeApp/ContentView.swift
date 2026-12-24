@@ -36,7 +36,7 @@ struct ContentView: View {
                 }
                 composer
                 if !model.queue.isEmpty {
-                    QueueCard(queue: model.queue, showLibrary: showLibrary)
+                    QueueCard(queue: model.queue, isBusy: isBusy, showLibrary: showLibrary)
                 }
                 if mode == .video || model.queue.isEmpty {
                     RunCard { runCardContent }
