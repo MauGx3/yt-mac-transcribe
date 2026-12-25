@@ -32,6 +32,42 @@ class ValidateURLTests(unittest.TestCase):
     def test_bare_video_id_becomes_watch_url(self):
         self.assertEqual(validate_url("aircAruvnKk"), "https://www.youtube.com/watch?v=aircAruvnKk")
 
+    def test_links_without_a_scheme_get_https(self):
+        for raw in (
+            "youtu.be/aircAruvnKk",
+            "youtube.com/watch?v=aircAruvnKk",
+            "www.youtube.com/watch?v=aircAruvnKk&t=30s",
+            "m.youtube.com/playlist?list=PLabc",
+        ):
+            self.assertEqual(validate_url(raw), "https://" + raw)
+        self.assertEqual(validate_url("//youtu.be/aircAruvnKk"), "https://youtu.be/aircAruvnKk")
+
+    def test_bare_playlist_id_becomes_playlist_url(self):
+        for raw in (
+            "PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi",
+            "UUYO_jab_esuFRV4b17AJtAw",
+            "OLAK5uy_kFMwJ3KJNOJ1TBCXbWDSmTHuxcqjVPGGg",
+            "RDaircAruvnKk",
+            "WL",
+        ):
+            self.assertEqual(validate_url(raw), "https://www.youtube.com/playlist?list=" + raw)
+
+    def test_rejects_unsafe_values_without_a_scheme(self):
+        for bad in (
+            "-youtu.be/aircAruvnKk",
+            "--exec=youtu.be/aircAruvnKk",
+            "-PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi",
+            "evil.example/youtu.be/aircAruvnKk",
+            "youtube.com.evil.example/x",
+            "youtube.com@evil.example/x",
+            "file:/etc/passwd",
+            "/etc/passwd",
+            "PLshort",
+            "hello world",
+        ):
+            with self.assertRaises(InvalidURL, msg=bad):
+                validate_url(bad)
+
     def test_rejects_options_and_other_hosts(self):
         for bad in (
             "--exec=touch /tmp/pwned",
@@ -45,6 +81,12 @@ class ValidateURLTests(unittest.TestCase):
         ):
             with self.assertRaises(InvalidURL, msg=bad):
                 validate_url(bad)
+
+    def test_malformed_url_is_an_invalid_url(self):
+        for bad in ("http://[bad", "https://[youtube.com/x", "[bad"):
+            with self.assertRaises(InvalidURL) as ctx:
+                validate_url(bad)
+            self.assertIn("not a YouTube URL", str(ctx.exception), msg=bad)
 
 
 class YtDlpArgvTests(unittest.TestCase):
@@ -87,8 +129,14 @@ class YtDlpArgvTests(unittest.TestCase):
 
 class BatchFileTests(unittest.TestCase):
     def test_option_lines_in_batch_file_are_skipped(self):
+        self.assert_line_is_skipped("--exec=touch /tmp/pwned")
+
+    def test_malformed_line_does_not_abort_the_batch(self):
+        self.assert_line_is_skipped("http://[bad")
+
+    def assert_line_is_skipped(self, line):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
-            fh.write("--exec=touch /tmp/pwned\nhttps://youtu.be/aircAruvnKk\n")
+            fh.write(line + "\nhttps://youtu.be/aircAruvnKk\n")
         self.addCleanup(os.unlink, fh.name)
         calls = []
 

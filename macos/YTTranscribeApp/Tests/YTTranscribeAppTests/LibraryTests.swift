@@ -37,24 +37,22 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(record.formats, ["txt", "srt"])
     }
 
-    func testBatchArgumentsPassURLsFormatsAndPlaylistFlag() {
+    func testQueuedArgumentsTranscribeOneVideoNamedWithItsID() {
         var settings = AppSettings(yttExecutable: URL(fileURLWithPath: "/usr/bin/true"), rewriteCommand: [], outputDirectory: URL(fileURLWithPath: "/tmp/out"))
         settings.formats = [.srt, .txt]
         XCTAssertEqual(
-            TranscriptionRunner.batchArguments(urls: ["u1", "u2"], playlist: false, settings: settings),
-            ["u1", "u2", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en"]
+            TranscriptionRunner.queuedArguments(url: "u1", settings: settings),
+            ["u1", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en", "--name-with-id"]
         )
-        XCTAssertEqual(
-            TranscriptionRunner.batchArguments(urls: ["list"], playlist: true, settings: settings),
-            ["--playlist", "list", "-f", "txt", "srt", "-o", "/tmp/out", "--engine", "auto", "--model", "small.en"]
-        )
+        XCTAssertEqual(TranscriptionRunner.playlistArguments(url: "list"), ["list", "--list-playlist"])
     }
 
-    func testGroupsSplitPathsPerVideo() {
-        let paths = ["a.txt", "a.srt", "b.txt", "b.srt"].map { URL(fileURLWithPath: "/tmp/\($0)") }
-        let groups = TranscriptionRunner.groups(from: paths, formatCount: 2)
-        XCTAssertEqual(groups.map(\.original.lastPathComponent), ["a.txt", "b.txt"])
-        XCTAssertEqual(groups.map { $0.extras.map(\.lastPathComponent) }, [["a.srt"], ["b.srt"]])
+    func testPlaylistEntriesParseURLAndTitle() {
+        let output = "https://www.youtube.com/watch?v=aaaaaaaaaaa\tFirst\n\nhttps://www.youtube.com/watch?v=bbbbbbbbbbb\t\n"
+        XCTAssertEqual(TranscriptionRunner.playlistEntries(from: output), [
+            PlaylistEntry(url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "First"),
+            PlaylistEntry(url: "https://www.youtube.com/watch?v=bbbbbbbbbbb", title: ""),
+        ])
     }
 
     func testReviewWithMultipleFormatsPicksFirstRewrittenFile() throws {
@@ -105,30 +103,6 @@ final class LibraryTests: XCTestCase {
     }
 
     @MainActor
-    func testBatchRecordsEveryVideoAndReportsSummary() async {
-        let runner = StubRunner()
-        runner.batchResult = [
-            TranscriptFiles(original: URL(fileURLWithPath: "/tmp/A [aaaaaaaaaaa].txt")),
-            TranscriptFiles(original: URL(fileURLWithPath: "/tmp/B [bbbbbbbbbbb].txt")),
-        ]
-        let library = LibraryStore(fileURL: nil)
-        let model = TranscriptionViewModel(settings: AppSettings.defaults, runner: runner, library: library)
-        await model.startBatch(urls: ["u1", "u2", "u3"], playlist: false)
-        XCTAssertEqual(library.records.count, 2)
-        XCTAssertEqual(runner.batchCalls.first?.urls, ["u1", "u2", "u3"])
-        guard case let .completedBatch(summary) = model.state else { return XCTFail("Expected batch summary") }
-        XCTAssertEqual(summary.requested, 3)
-        XCTAssertEqual(summary.files.count, 2)
-    }
-
-    @MainActor
-    func testEmptyBatchFails() async {
-        let model = TranscriptionViewModel(settings: AppSettings.defaults, runner: StubRunner())
-        await model.startBatch(urls: [], playlist: false)
-        guard case .failed = model.state else { return XCTFail("Expected failure") }
-    }
-
-    @MainActor
     func testReviewFileAndReviewedCopyMoveRecordThroughStatuses() async {
         let original = URL(fileURLWithPath: "/tmp/Talk.txt")
         let enhanced = URL(fileURLWithPath: "/tmp/Talk.rewritten.txt")
@@ -162,5 +136,22 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(records[0].reviewFile)
         XCTAssertNil(records[0].reviewedCopy)
         XCTAssertEqual(records[0].reviewStatus, .notEnhanced)
+    }
+
+    @MainActor
+    func testCorruptLibraryIsMovedAsideAndGoodRecordsKept() throws {
+        let dir = try temporaryDirectory()
+        let file = dir.appendingPathComponent("library.json")
+        let good = """
+        {"id":"\(UUID().uuidString)","title":"Good","sourceURL":"https://youtu.be/a","createdAt":"2026-11-19T00:00:00Z","kind":"single","files":["file:///tmp/a.txt"]}
+        """
+        try Data("[\(good), {\"broken\": true}]".utf8).write(to: file)
+        let store = LibraryStore(fileURL: file)
+        XCTAssertEqual(store.records.map(\.title), ["Good"])
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("library.corrupt-") }, "\(names)")
+        // The recovered records are saved at once, so a relaunch still has them.
+        XCTAssertTrue(names.contains("library.json"), "\(names)")
+        XCTAssertEqual(LibraryStore(fileURL: file).records.map(\.title), ["Good"])
     }
 }

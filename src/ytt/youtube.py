@@ -46,6 +46,11 @@ class InvalidURL(ValueError):
 
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# The same bare playlist IDs yt-dlp recognises.
+_PLAYLIST_ID_RE = re.compile(
+    r"^(?:(?:PL|LL|EC|UU|FL|RD|UL|TL|PU|OLAK5uy_)[A-Za-z0-9_-]{10,}|RDMM|WL|LL|LM)$"
+)
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def validate_url(raw: str) -> str:
@@ -53,7 +58,9 @@ def validate_url(raw: str) -> str:
 
     URLs end up as yt-dlp arguments, and a batch-file line such as
     ``--exec=...`` must never be read as an option. Only http(s) URLs on
-    YouTube hosts and bare 11-character video IDs are accepted.
+    YouTube hosts (``https://`` is added when the scheme is missing), bare
+    11-character video IDs and bare playlist IDs are accepted, so the result
+    always starts with ``http``.
     """
     url = (raw or "").strip()
     if not url:
@@ -62,7 +69,14 @@ def validate_url(raw: str) -> str:
         return "https://www.youtube.com/watch?v=%s" % url
     if url.startswith("-"):
         raise InvalidURL("not a URL: %r" % url)
-    parts = urllib.parse.urlsplit(url)
+    if _PLAYLIST_ID_RE.match(url):
+        return "https://www.youtube.com/playlist?list=%s" % url
+    if not _SCHEME_RE.match(url):
+        url = "https://" + (url[2:] if url.startswith("//") else url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError as exc:  # e.g. "http://[bad"
+        raise InvalidURL("not a YouTube URL: %r" % url) from exc
     host = (parts.hostname or "").lower()
     if parts.scheme not in ("http", "https") or not any(
         host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS
@@ -152,6 +166,19 @@ def video_id(url: str) -> Optional[str]:
 
 def _is_rate_limited(stderr: str) -> bool:
     return "HTTP Error 429" in (stderr or "") or "Too Many Requests" in (stderr or "")
+
+
+def parse_playlist_entries(text: str) -> List[Tuple[str, str]]:
+    """Parse ``id<TAB>title`` lines printed by yt-dlp's flat playlist listing."""
+    entries: List[Tuple[str, str]] = []
+    for line in text.splitlines():
+        vid, _, title = line.strip().partition("\t")
+        vid = vid.strip()
+        if not vid:
+            continue
+        title = title.strip()
+        entries.append((vid, "" if title in ("", "NA") else title))
+    return entries
 
 
 class YouTube:
@@ -263,6 +290,27 @@ class YouTube:
         if proc.returncode != 0:
             raise VideoError(_clean_error(proc.stderr) or "yt-dlp failed to read playlist")
         return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def playlist_entries(self, url: str) -> List[Tuple[str, str]]:
+        """``(video_id, title)`` for every video in a playlist, in order.
+
+        Uses yt-dlp's flat listing, so nothing is fetched per video. Private
+        or deleted entries keep yt-dlp's placeholder title (for example
+        ``[Private video]``); they fail later, one by one, when transcribed.
+        """
+        proc = self._run(
+            [
+                "--flat-playlist",
+                "--skip-download",
+                "--print",
+                "%(id)s\t%(title)s",
+                "--no-warnings",
+            ],
+            [url],
+        )
+        if proc.returncode != 0:
+            raise VideoError(_clean_error(proc.stderr) or "yt-dlp failed to read playlist")
+        return parse_playlist_entries(proc.stdout)
 
     # ------------------------------------------------------------------ tracks
     def tracks(self, meta: Dict[str, Any]) -> List[Track]:
