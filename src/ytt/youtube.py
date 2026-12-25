@@ -133,6 +133,7 @@ class Track:
     kind: str  # "manual" | "auto" | "auto-translated"
     formats: List[str] = field(default_factory=list)
     urls: Dict[str, str] = field(default_factory=dict)
+    video_id: str = ""  # of the video it belongs to
 
     @property
     def best_format(self) -> Optional[str]:
@@ -187,10 +188,28 @@ def trim_metadata(meta: Dict[str, Any]) -> Dict[str, Any]:
 _ID_IN_URL_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
 
 
+# Pages under /embed/ that look like a video ID: an embedded playlist, and
+# whatever a channel is streaming.
+_NOT_VIDEO_IDS = ("videoseries", "live_stream")
+
+
 def video_id(url: str) -> Optional[str]:
     """The 11-character video ID in a YouTube URL, if there is one."""
     m = _ID_IN_URL_RE.search(url or "")
-    return m.group(1) if m else None
+    return m.group(1) if m and m.group(1) not in _NOT_VIDEO_IDS else None
+
+
+def video_link(vid: Optional[str], url: str) -> str:
+    """The plain link to video ``vid``, or ``url`` if that is not a video ID."""
+    return "https://www.youtube.com/watch?v=" + vid if _VIDEO_ID_RE.match(vid or "") else url
+
+
+def cache_key(url: str) -> str:
+    """The same key for every link to one video: youtu.be, ``&t=90s``, shorts…
+
+    A link without a video ID is its own key.
+    """
+    return video_link(video_id(url), url)
 
 
 def _is_rate_limited(stderr: str) -> bool:
@@ -336,7 +355,7 @@ class YouTube:
                 break
             looked_at += 1
             if (
-                not self.cache.has("meta", following, ttl=META_TTL)
+                not self.cache.has("meta", cache_key(following), ttl=META_TTL)
                 and self._reusable_metadata(
                     following, self._planned_langs, self._planned_any_quality
                 )
@@ -403,7 +422,7 @@ class YouTube:
             got = self._awaited[position]
             wanted = self._awaited.index(url)
             del self._awaited[: position + 1]
-            self.cache.set_json(trim_metadata(meta), "meta", got)
+            self.cache.set_json(trim_metadata(meta), "meta", cache_key(got))
             if got == url:
                 found = meta
             elif position > wanted:
@@ -426,6 +445,10 @@ class YouTube:
         if proc.stdout is not None:
             proc.stdout.close()
 
+    def _cached_metadata(self, url: str, ttl: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        meta = self.cache.get_json("meta", cache_key(url), ttl=ttl)
+        return meta if meta and video_id(url) in (None, meta.get("id")) else None
+
     def _reusable_metadata(
         self, url: str, langs: Optional[List[str]], any_quality: bool
     ) -> Optional[Dict[str, Any]]:
@@ -437,14 +460,14 @@ class YouTube:
         Unless ``any_quality``, captions that would send the video to local
         ASR do not count: that needs the full, fresh metadata.
         """
-        if langs is None:
-            return None
-        meta = self.cache.get_json("meta", url)
+        if langs is None or video_id(url) is None:
+            return None  # a link without an ID may lead to another video by now
+        meta = self._cached_metadata(url)
         track = self.pick_track(self.tracks(meta), langs) if meta else None
         if meta is None or track is None:
             return None
         settled = track.kind == "manual" and _lang_score(track, langs[:1]) > 0
-        if not settled and not self.cache.has("meta", url, ttl=REUSE_META_TTL):
+        if not settled and not self.cache.has("meta", cache_key(url), ttl=REUSE_META_TTL):
             return None
         caption = self._cached_caption(track, url)
         if caption is None:
@@ -463,7 +486,7 @@ class YouTube:
         """
         if url in self._ahead:
             return self._ahead.pop(url)
-        cached = self.cache.get_json("meta", url, ttl=META_TTL)
+        cached = self._cached_metadata(url, ttl=META_TTL)
         if cached is not None:
             self.log.debug("metadata cache hit")
             return cached
@@ -484,7 +507,9 @@ class YouTube:
             meta = json.loads(proc.stdout)
         except ValueError as exc:
             raise VideoError("could not parse yt-dlp metadata for %s" % url) from exc
-        self.cache.set_json(trim_metadata(meta), "meta", url)
+        # A link with &list= can yield the playlist instead of its video.
+        if video_id(url) in (None, meta.get("id")):
+            self.cache.set_json(trim_metadata(meta), "meta", cache_key(url))
         return meta
 
     def playlist_ids(self, url: str) -> List[str]:
@@ -516,7 +541,16 @@ class YouTube:
                 if kind == "auto" and "-" in lang and not lang.endswith("-orig"):
                     # e.g. "en-pt" == English audio machine-translated to Portuguese
                     tkind = "auto-translated"
-                out.append(Track(lang=lang, name=name, kind=tkind, formats=list(urls), urls=urls))
+                out.append(
+                    Track(
+                        lang=lang,
+                        name=name,
+                        kind=tkind,
+                        formats=list(urls),
+                        urls=urls,
+                        video_id=str(meta.get("id") or ""),
+                    )
+                )
         return out
 
     def pick_track(self, tracks: List[Track], langs: List[str]) -> Optional[Track]:
@@ -598,6 +632,7 @@ class YouTube:
     def _fetch(
         self, track: Track, video_url: str
     ) -> Tuple[str, Optional[str], Optional[List[Segment]]]:
+        video_url = video_link(track.video_id, video_url)  # wherever the link leads by now
         cached = self._cached_caption(track, video_url)
         if cached is not None:
             self.log.debug("caption cache hit (%s)" % track.lang)
@@ -625,7 +660,7 @@ class YouTube:
                     break
                 continue
             if segments:
-                self.cache.set_text(payload, "cap", video_url, track.lang, track.kind)
+                self.cache.set_text(payload, "cap", cache_key(video_url), track.lang, track.kind)
                 return payload, fmt, segments
             self.log.debug("format %s has no captions for %s" % (fmt, track.lang))
             if empty is None or not _is_empty_track(*empty):
@@ -652,7 +687,7 @@ class YouTube:
         Older versions cached payloads they could not read; those entries
         parse to nothing and count as misses.
         """
-        payload = self.cache.get_text("cap", video_url, track.lang, track.kind)
+        payload = self.cache.get_text("cap", cache_key(video_url), track.lang, track.kind)
         if payload is None:
             return None
         try:

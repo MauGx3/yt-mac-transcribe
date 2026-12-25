@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from ytt import cli
 from ytt.cache import Cache
 from ytt.util import Log
-from ytt.youtube import CaptionTimeout, RateLimited, Track, VideoError, YouTube
+from ytt.youtube import CaptionTimeout, RateLimited, Track, VideoError, YouTube, cache_key
 
 URL = "https://youtu.be/aircAruvnKk"
 FORMATS = ("json3", "srv1", "srv2", "srv3", "ttml", "srt", "vtt")
@@ -143,7 +143,7 @@ class EmptyPayloadTests(CaptionFetchCase):
     def test_unreadable_cache_entries_are_misses(self):
         self.answers = {"json3": JSON3}
         for bad in (XML, EMPTY, "", "{broken"):
-            self.yt.cache.set_text(bad, "cap", URL, "en", "auto")
+            self.yt.cache.set_text(bad, "cap", cache_key(URL), "en", "auto")
             self.assertEqual(self.texts(), ["hi all"])
         self.asked.clear()
         self.assertEqual(self.texts(), ["hi all"])  # and the good payload replaced them
@@ -153,7 +153,7 @@ class EmptyPayloadTests(CaptionFetchCase):
         self.answers = {"json3": EMPTY, "vtt": "WEBVTT\n\n", "srt": ""}
         with self.fallback(side_effect=AssertionError("not needed")):
             self.assertEqual(self.texts(), [])
-        self.assertIsNone(self.yt.cache.get_text("cap", URL, "en", "auto"))
+        self.assertIsNone(self.yt.cache.get_text("cap", cache_key(URL), "en", "auto"))
 
     def test_empty_track_wins_over_a_later_rate_limit(self):
         self.answers = {"json3": EMPTY, "vtt": self.http_error(429)}

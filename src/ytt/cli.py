@@ -23,7 +23,15 @@ from .review import build_review, render_review
 from .rewriter import rewrite_transcript
 from .segments import quality_report
 from .util import Log, Timer, fmt_duration, fmt_elapsed, fmt_int, sanitize_filename
-from .youtube import InvalidURL, RateLimited, VideoError, YouTube, YtDlpMissing, validate_url
+from .youtube import (
+    InvalidURL,
+    RateLimited,
+    VideoError,
+    YouTube,
+    YtDlpMissing,
+    validate_url,
+    video_link,
+)
 
 DEFAULT_LANGS = ["en"]
 # Exit code when a batch or playlist run wrote some transcripts but not all.
@@ -497,7 +505,7 @@ def process_one(
                 log.debug("ASR cache hit")
             else:
                 segments = asr_mod.transcribe_audio(
-                    url,
+                    video_link(vid, url),
                     args.model,
                     log,
                     lang=lang,

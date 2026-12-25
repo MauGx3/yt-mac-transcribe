@@ -185,6 +185,8 @@ When a payload format is added:
 
 The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale.
 
+Entries are keyed by `cache_key()`: every link that contains the same video ID shares them, and a link without one is its own key. Details are neither stored nor used under a video ID other than their own, and captions always go by the ID in the details they came from (`Track.video_id`), so a link such as `/embed/live_stream?channel=…`, which leads to different videos over time, cannot mix them up. Expired details are not reused for such links.
+
 Expired metadata is still used when the caption track it selects is cached and passes `quality_report()`, because the stale URLs are not needed then (`YouTube._reusable_metadata()`). That holds for a day (`REUSE_META_TTL`), or for the whole `--cache-ttl` when the track is a manual one matching the first `--langs` choice. `--list-tracks` and `--asr always` never reuse it, and captions poor enough for local ASR lead to a fresh read, since the audio download needs current URLs. With `--asr never` such captions are used as they are, so they count.
 
 A payload that parses to no segments is never cached, and an existing entry like that counts as a miss, so one bad response cannot stick for a week.

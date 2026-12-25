@@ -131,6 +131,7 @@ class VideoIdTests(unittest.TestCase):
         self.assertEqual(video_id("https://www.youtube.com/watch?v=aircAruvnKk&t=3"), "aircAruvnKk")
         self.assertEqual(video_id("https://youtu.be/aircAruvnKk"), "aircAruvnKk")
         self.assertIsNone(video_id("https://www.youtube.com/playlist?list=PL1"))
+        self.assertIsNone(video_id("https://www.youtube.com/embed/videoseries?list=PL1"))
 
 
 class TimeoutTests(unittest.TestCase):

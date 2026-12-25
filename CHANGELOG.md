@@ -53,6 +53,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Running a video again within a day no longer asks YouTube for its details if
   its captions are cached; creator captions in the first `--langs` language
   count for the whole cache lifetime. `--no-cache` still refetches.
+- Every link to a video now shares one cache entry, so a `youtu.be` link or one
+  with `&t=90s` no longer fetches a cached video again.
 
 ### Fixed
 
