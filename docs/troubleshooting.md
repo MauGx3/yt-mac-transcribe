@@ -187,8 +187,11 @@ Things to try, from least to most effort:
 
 ## I get an old result after a video changed
 
-Captions are cached for a week, and video details for an hour. To skip the cache for one run,
-use `--no-cache`. To delete everything cached, use `ytt --clear-cache`. The
+Captions are cached for a week, and video details for an hour. While a video's
+captions are cached, `ytt` keeps using its old details (title, list of caption
+languages) for up to a day, or a week for creator-written captions in your first
+language. `ytt URL -v` says `reusing expired metadata` when it does. To skip the
+cache for one run, use `--no-cache`. To delete everything cached, use `ytt --clear-cache`. The
 cache lives in `~/.cache/yt-transcribe`.
 
 ## The local cleanup step failed

@@ -24,9 +24,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from .cache import META_TTL, Cache
+from .cache import META_TTL, REUSE_META_TTL, Cache
 from .captions import parse_any
-from .segments import Segment
+from .segments import Segment, quality_report
 from .tls import ssl_context
 from .util import Log
 
@@ -38,6 +38,11 @@ PREFERRED_FORMATS = ("json3", "vtt", "srt")
 # usually yt-dlp blocks on the pipe after one or two videos, because each
 # prints more than the pipe holds, but short lines could all fit.
 STREAM_CHUNK = 20
+# Videos looked at to fill one such process. Cached ones are left out, and in a
+# long, mostly cached list the first transcript must not wait for all of them.
+STREAM_LOOK_AHEAD = 100
+# Seconds spent on looking at them, since their cached captions are parsed.
+STREAM_LOOK_AHEAD_TIME = 0.5
 # Longest wait for the next video's details from a streaming yt-dlp.
 STREAM_LINE_TIMEOUT = 180
 # Limit for the yt-dlp run that fetches one caption file. It is often tried
@@ -268,6 +273,8 @@ class YouTube:
         # process yet, `_awaited` ones have but their line has not arrived, and
         # `_ahead` holds full metadata that arrived before it was asked for.
         self._planned: List[str] = []
+        self._planned_langs: Optional[List[str]] = None
+        self._planned_any_quality = False
         self._awaited: List[str] = []
         self._ahead: Dict[str, Dict[str, Any]] = {}
         self._stream: Optional[subprocess.Popen] = None
@@ -293,7 +300,9 @@ class YouTube:
         self.requests += 1
         return run_ytdlp(cmd, timeout=timeout)
 
-    def stream_metadata(self, urls: List[str]) -> None:
+    def stream_metadata(
+        self, urls: List[str], langs: Optional[List[str]] = None, any_quality: bool = False
+    ) -> None:
         """Let :meth:`metadata` read these videos through shared yt-dlp runs.
 
         Each yt-dlp start costs about a second before it does any work, so one
@@ -301,9 +310,10 @@ class YouTube:
         line by line while earlier videos are being processed, so the first
         transcript does not wait for the whole playlist. Nothing is fetched
         until :meth:`metadata` asks for a video that is not cached. ``urls``
-        must be in the order they will be asked for. A video that fails here
-        is fetched again on its own by :meth:`metadata`, which reports its
-        error properly. Call :meth:`close` when done.
+        must be in the order they will be asked for, ``langs`` and
+        ``any_quality`` what :meth:`metadata` will be given. A video that fails here is fetched
+        again on its own by :meth:`metadata`, which reports its error
+        properly. Call :meth:`close` when done.
         """
         planned: Dict[str, str] = {}
         for url in urls:
@@ -311,17 +321,29 @@ class YouTube:
             if vid:
                 planned.setdefault(vid, url)
         self._planned = list(planned.values())
+        self._planned_langs = langs
+        self._planned_any_quality = any_quality
 
     def _start_stream(self, url: str) -> None:
         """Start yt-dlp on ``url`` and the planned, uncached videos after it."""
         self.close()
         chunk = [url]
         rest = self._planned[self._planned.index(url) + 1 :]
-        while rest and len(chunk) < STREAM_CHUNK:
-            following = rest.pop(0)
-            if self._cached_metadata(following) is None:
+        looked_at = 0
+        deadline = time.monotonic() + STREAM_LOOK_AHEAD_TIME
+        for following in rest[:STREAM_LOOK_AHEAD]:
+            if len(chunk) == STREAM_CHUNK or time.monotonic() > deadline:
+                break
+            looked_at += 1
+            if (
+                not self.cache.has("meta", following, ttl=META_TTL)
+                and self._reusable_metadata(
+                    following, self._planned_langs, self._planned_any_quality
+                )
+                is None
+            ):
                 chunk.append(following)
-        self._planned, self._awaited = rest, chunk
+        self._planned, self._awaited = rest[looked_at:], chunk
         cmd = self.ytdlp_command(
             ["-j", "--skip-download", "--no-warnings", "--ignore-errors"], chunk
         )
@@ -404,15 +426,50 @@ class YouTube:
         if proc.stdout is not None:
             proc.stdout.close()
 
-    def _cached_metadata(self, url: str) -> Optional[Dict[str, Any]]:
-        return self.cache.get_json("meta", url, ttl=META_TTL)
+    def _reusable_metadata(
+        self, url: str, langs: Optional[List[str]], any_quality: bool
+    ) -> Optional[Dict[str, Any]]:
+        """Expired metadata, if the captions it leads to are in the cache.
 
-    def metadata(self, url: str) -> Dict[str, Any]:
+        Creator captions in the first language are the best pick there is, so
+        they count for as long as the cache keeps them; anything else only for
+        :data:`REUSE_META_TTL`, since a better track may have been added.
+        Unless ``any_quality``, captions that would send the video to local
+        ASR do not count: that needs the full, fresh metadata.
+        """
+        if langs is None:
+            return None
+        meta = self.cache.get_json("meta", url)
+        track = self.pick_track(self.tracks(meta), langs) if meta else None
+        if meta is None or track is None:
+            return None
+        settled = track.kind == "manual" and _lang_score(track, langs[:1]) > 0
+        if not settled and not self.cache.has("meta", url, ttl=REUSE_META_TTL):
+            return None
+        caption = self._cached_caption(track, url)
+        if caption is None:
+            return None
+        duration_ms = int((meta.get("duration") or 0) * 1000)
+        return meta if any_quality or not quality_report(caption[1], duration_ms) else None
+
+    def metadata(
+        self, url: str, langs: Optional[List[str]] = None, any_quality: bool = False
+    ) -> Dict[str, Any]:
+        """yt-dlp's metadata for one video, from the cache when possible.
+
+        Pass the ``langs`` for :meth:`pick_track` when only that track's
+        captions are needed. Expired metadata is then good enough if those
+        captions are cached, and usable or ``any_quality`` is set.
+        """
         if url in self._ahead:
             return self._ahead.pop(url)
-        cached = self._cached_metadata(url)
+        cached = self.cache.get_json("meta", url, ttl=META_TTL)
         if cached is not None:
             self.log.debug("metadata cache hit")
+            return cached
+        cached = self._reusable_metadata(url, langs, any_quality)
+        if cached is not None:
+            self.log.debug("reusing expired metadata, captions are cached (--no-cache refetches)")
             return cached
         streamed = self._streamed_metadata(url)
         if streamed is not None:

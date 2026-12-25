@@ -50,6 +50,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   requests a minute at most by default; `--delay` is the shortest pause, and a
   video that takes extra requests is followed by a longer one.
   Stopping `ytt`, also with Cancel in the macOS app, stops `yt-dlp` too.
+- Running a video again within a day no longer asks YouTube for its details if
+  its captions are cached; creator captions in the first `--langs` language
+  count for the whole cache lifetime. `--no-cache` still refetches.
 
 ### Fixed
 

@@ -436,7 +436,10 @@ step-by-step fixes.
 
 Captions are cached in `~/.cache/yt-transcribe` for a week, and video details
 for an hour, so running the same video again is quick and puts less load on
-YouTube. The cache folder is private to your user account, keeps only the few
+YouTube. If a video's captions are still cached, `ytt` also reuses its older
+details for up to a day, or for as long as the captions are kept when they are
+creator-written ones in your first language. Add `--no-cache` to pick up a
+changed title or newly added captions right away. The cache folder is private to your user account, keeps only the few
 video details `ytt` needs, and deletes expired entries about once a day.
 
 **How fast is it?** With captions, a transcript usually takes a few seconds, and

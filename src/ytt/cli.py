@@ -208,6 +208,17 @@ def collect_urls(args) -> List[str]:
     return urls
 
 
+def parse_langs(value: str) -> List[str]:
+    return [s.strip() for s in value.split(",") if s.strip()]
+
+
+def reuse_langs(args) -> Optional[List[str]]:
+    """Languages for reusing expired metadata; ``None`` when it must be fresh."""
+    if args.list_tracks or args.asr == "always":
+        return None
+    return parse_langs(args.langs)
+
+
 def request_gap(delay: float) -> float:
     """Seconds each YouTube request is given in a batch run with ``--delay``.
 
@@ -393,7 +404,8 @@ def process_one(
         yt = YouTube(log, cookies=args.cookies_from_browser, cache=cache)
     timer = Timer()
 
-    meta = yt.metadata(url)
+    langs = parse_langs(args.langs)
+    meta = yt.metadata(url, reuse_langs(args), any_quality=args.asr == "never")
     vid = meta.get("id") or "video"
     title = meta.get("title") or vid
     log.info("▸ %s" % title)
@@ -412,7 +424,6 @@ def process_one(
             log.info("  %-16s %-14s %s" % (t.lang, t.kind, ",".join(t.formats)))
         return None, []
 
-    langs = [s.strip() for s in args.langs.split(",") if s.strip()]
     warnings: List[str] = []
     transcript: Optional[Transcript] = None
 
@@ -701,7 +712,7 @@ def process_all(urls: List[str], args, log: Log, cache: Cache, yt_probe: YouTube
 
     multi = len(expanded) > 1
     if multi:
-        yt_probe.stream_metadata(expanded)
+        yt_probe.stream_metadata(expanded, reuse_langs(args), any_quality=args.asr == "never")
     ok = 0
     requests_before = yt_probe.requests
     started = time.monotonic()

@@ -124,6 +124,7 @@ The important boundary is that formatters consume cleaned `Segment` objects. Par
 
 - `yt-dlp` prints videos in the order given. A later video's line means the current one was skipped, so it is fetched on its own right away, which also yields its error message.
 - Look-ahead is bounded: `ytt` reads no line before it needs it, so `yt-dlp` blocks on the full pipe, and it never gets more than 20 videos.
+- Filling a process looks at no more than `STREAM_LOOK_AHEAD` videos for `STREAM_LOOK_AHEAD_TIME` seconds. Videos that need no request are left out; the ones not looked at go to a later process.
 - Its stderr goes to `/dev/null`; an unread pipe would block it.
 - A dead or stuck process (180 s without a line) sends the rest of its videos to the per-video call.
 - `YouTube.close()` stops and reaps the process with everything it started: the standalone `yt-dlp` binary is a launcher whose child does the work. For that it runs in a session of its own, so Ctrl-C reaches only `ytt`. `run_ytdlp()` does the same for the calls that read one video, list a playlist or download audio.
@@ -182,7 +183,11 @@ When a payload format is added:
 
 ## Cache behavior
 
-The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale. A payload that parses to no segments is never cached, and an existing entry like that counts as a miss, so one bad response cannot stick for a week.
+The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale.
+
+Expired metadata is still used when the caption track it selects is cached and passes `quality_report()`, because the stale URLs are not needed then (`YouTube._reusable_metadata()`). That holds for a day (`REUSE_META_TTL`), or for the whole `--cache-ttl` when the track is a manual one matching the first `--langs` choice. `--list-tracks` and `--asr always` never reuse it, and captions poor enough for local ASR lead to a fresh read, since the audio download needs current URLs. With `--asr never` such captions are used as they are, so they count.
+
+A payload that parses to no segments is never cached, and an existing entry like that counts as a miss, so one bad response cannot stick for a week.
 
 Use these commands while debugging cache behavior:
 
@@ -216,7 +221,7 @@ Test categories:
 | Formatting | `tests/test_parsing.py` | text, SRT, VTT, JSON, and Markdown output |
 | Track selection | `tests/test_tracks.py` | language preference, source tiers, translations, pseudo-track filtering |
 | Output paths | `tests/test_tracks.py` | directory targets, explicit files, multi-video IDs |
-| Cache | `tests/test_cache.py`, `tests/test_meta_ttl.py` | reads, writes, TTL, disabled mode, clearing |
+| Cache | `tests/test_cache.py`, `tests/test_meta_ttl.py`, `tests/test_meta_reuse.py` | reads, writes, TTL, disabled mode, clearing, reuse of expired metadata |
 | Local ASR | `tests/test_asr_model.py`, `tests/test_mlx_engine.py` | model lookup, engine choice, MLX command lines |
 | Rewriting | `tests/test_rewriter.py`, `tests/test_rewrite_cli.py`, `tests/test_rewrite_runner.py` | rewrite protocol, CLI wiring, bundled runner |
 | Exit codes | `tests/test_exit_codes.py` | 0/1/2/3 exit status for single and batch runs |
