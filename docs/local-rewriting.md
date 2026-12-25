@@ -146,7 +146,21 @@ ytt URL -f txt srt --rewrite-command \
   python3 tools/rewrite_with_local_model.py --model mlx-community/Qwen2.5-7B-Instruct-4bit
 ```
 
-Options: `--model` (default `mlx-community/Qwen2.5-3B-Instruct-4bit`), `--chunk-size`, `--context`, `--retries`, `--max-tokens`, and `--keep-original-on-failure`. The first run downloads the model from Hugging Face. The transcript is sent in chunks with a few neighboring segments as read-only context, and a chunk whose reply has the wrong segment count is retried. If it still fails, the runner exits non-zero (or keeps that chunk's original text with `--keep-original-on-failure`). Remember to put `--rewrite-timeout` before `--rewrite-command` for long videos.
+Options: `--model` (default `mlx-community/Qwen2.5-3B-Instruct-4bit`), `--chunk-size`, `--context`, `--retries`, `--max-tokens`, `--unsure-below`, `--no-cache`, and `--keep-original-on-failure`. The first run downloads the model from Hugging Face. The transcript is sent in chunks with a few neighboring segments as read-only context, and a chunk whose reply has the wrong segment count is split in half, down to single lines. A single line that still fails is asked again (`--retries`, default 1). If that fails too, the runner exits non-zero, or, with `--keep-original-on-failure`, keeps the original text of only the lines that still fail. Splits and retries together make at most 100 extra model calls per run. After that, a chunk or part that fails is not split further: the runner exits non-zero, or keeps the original text of that part. Remember to put `--rewrite-timeout` before `--rewrite-command` for long videos.
+
+### Saved chunks and privacy
+
+The bundled runner saves each finished chunk, so a rewrite that was stopped by the timeout, a cancel or a crash continues where it left off when you run it again. A repeated rewrite with the same model and options makes no model calls, unless some lines failed: those are not saved and are asked again.
+
+**The cleaned-up text stays on disk for about a week, or longer if you set a longer `--cache-ttl`.** It is in `ytt`'s cache folder, `~/.cache/yt-transcribe` (or `$XDG_CACHE_HOME/yt-transcribe`), in files only your user account can read, and it stays there even if you delete the transcript. A saved chunk is not used after seven days; the file itself goes away the next time `ytt` cleans its cache, at most once a day when it transcribes a video. To delete everything now:
+
+```bash
+ytt --clear-cache
+```
+
+To not save or reuse anything for one run, use `ytt --no-cache` (before `--rewrite-command`), or give the runner its own `--no-cache`. `ytt --no-cache` tells the command through the environment variable `YTT_NO_CACHE=1`; other runners can ignore it or use it for their own cache. `ytt demo` always sets it, so its timings are real.
+
+A chunk is reused only if all of these are the same: the model version (the Hugging Face commit, or the sizes and times of the files in a local folder), the MLX-LM version, the whole prompt (instructions, video title, language, the chunk's lines and the neighboring lines), the token limit, and `--unsure-below`. If the runner cannot tell the model version, it says so and saves nothing. A damaged entry counts as missing, and a cache that cannot be written never fails the rewrite.
 
 ## Failure behavior
 
