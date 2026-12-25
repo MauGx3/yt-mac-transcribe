@@ -125,6 +125,7 @@ The important boundary is that formatters consume cleaned `Segment` objects. Par
 - `yt-dlp` prints videos in the order given. A later video's line means the current one was skipped, so it is fetched on its own right away, which also yields its error message.
 - Look-ahead is bounded: `ytt` reads no line before it needs it, so `yt-dlp` blocks on the full pipe, and it never gets more than 20 videos.
 - Filling a process looks at no more than `STREAM_LOOK_AHEAD` videos for `STREAM_LOOK_AHEAD_TIME` seconds. Videos that need no request are left out; the ones not looked at go to a later process.
+- Like every call for one video it passes `--no-playlist`; without it a `watch?v=…&list=…` link makes `yt-dlp` read the whole playlist. A link that still yields a playlist or channel (`_type` is `playlist`) is an error and is never cached.
 - Its stderr goes to `/dev/null`; an unread pipe would block it.
 - A dead or stuck process (180 s without a line) sends the rest of its videos to the per-video call.
 - `YouTube.close()` stops and reaps the process with everything it started: the standalone `yt-dlp` binary is a launcher whose child does the work. For that it runs in a session of its own, so Ctrl-C reaches only `ytt`. `run_ytdlp()` does the same for the calls that read one video, list a playlist or download audio.

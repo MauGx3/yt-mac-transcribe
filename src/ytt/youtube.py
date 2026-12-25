@@ -364,7 +364,7 @@ class YouTube:
                 chunk.append(following)
         self._planned, self._awaited = rest[looked_at:], chunk
         cmd = self.ytdlp_command(
-            ["-j", "--skip-download", "--no-warnings", "--ignore-errors"], chunk
+            ["-j", "--no-playlist", "--skip-download", "--no-warnings", "--ignore-errors"], chunk
         )
         self.log.debug("$ " + " ".join(cmd))
         # stderr is not needed (failed videos are retried one by one), and an
@@ -414,7 +414,9 @@ class YouTube:
                 meta = json.loads(line)
             except ValueError:
                 continue
-            vid = str(meta.get("id") or "") if isinstance(meta, dict) else ""
+            # A playlist is no video; metadata() then reads the link alone and says so.
+            is_video = isinstance(meta, dict) and meta.get("_type") != "playlist"
+            vid = str(meta.get("id") or "") if is_video else ""
             position = next((i for i, u in enumerate(self._awaited) if video_id(u) == vid), None)
             if position is None:
                 continue
@@ -497,7 +499,7 @@ class YouTube:
         streamed = self._streamed_metadata(url)
         if streamed is not None:
             return streamed
-        proc = self._run(["-J", "--skip-download", "--no-warnings"], [url])
+        proc = self._run(["-J", "--no-playlist", "--skip-download", "--no-warnings"], [url])
         if proc.returncode != 0:
             message = _clean_error(proc.stderr) or "yt-dlp failed to read %s" % url
             if _is_rate_limited(proc.stderr):
@@ -507,7 +509,8 @@ class YouTube:
             meta = json.loads(proc.stdout)
         except ValueError as exc:
             raise VideoError("could not parse yt-dlp metadata for %s" % url) from exc
-        # A link with &list= can yield the playlist instead of its video.
+        if meta.get("_type") == "playlist":
+            raise VideoError("this link is a playlist or channel; add --playlist")
         if video_id(url) in (None, meta.get("id")):
             self.cache.set_json(trim_metadata(meta), "meta", cache_key(url))
         return meta
@@ -703,6 +706,7 @@ class YouTube:
         try:
             auto = track.kind != "manual"
             args = [
+                "--no-playlist",
                 "--skip-download",
                 "--sub-format",
                 "json3/vtt/srt",

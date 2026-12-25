@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from ytt import cli, youtube
+from ytt import asr, cli, youtube
 from ytt.cache import Cache
 from ytt.util import Log
 from ytt.youtube import VideoError, YouTube, run_ytdlp
@@ -156,6 +156,113 @@ class StreamTests(StreamCase):
         self.titles("a2")
         self.assertEqual(self.titles("a1", "a2", "a3"), ["a1", "a2", "a3"])
         self.assertEqual(self.runs()[1:], [(True, ["a1", "a3"])])
+
+
+class PlaylistLinkTests(StreamCase):
+    """watch?v=X&list=Y is video X unless --playlist is given."""
+
+    LINK = url("a1") + "&list=PL1"
+
+    def test_every_call_for_one_video_leaves_the_playlist_alone(self):
+        self.yt.stream_metadata([self.LINK, url("a2")])
+        with mock.patch("subprocess.Popen") as popen:
+            popen.return_value.stdout.readline.return_value = ""
+            self.yt._streamed_metadata(self.LINK)
+        commands = [popen.call_args.args[0]]
+        done = mock.Mock(returncode=1, stdout="", stderr="no")
+        with mock.patch("ytt.youtube.run_ytdlp", return_value=done) as run:
+            for call in (
+                lambda: self.new().metadata(self.LINK),
+                lambda: self.yt._fetch_via_ytdlp(youtube.Track("en", "en", "auto"), self.LINK),
+            ):
+                self.assertRaises(VideoError, call)
+                commands.append(run.call_args.args[0])
+            commands.append(asr.audio_download_command("yt-dlp", self.LINK, "/t"))
+            for cmd in commands:
+                self.assertIn("--no-playlist", cmd[: cmd.index("--")])
+            self.assertRaises(VideoError, self.yt.playlist_ids, self.LINK)
+            self.assertNotIn("--no-playlist", run.call_args.args[0])
+
+
+class PlaylistInsteadOfVideoTests(StreamCase):
+    """A link for which yt-dlp answers with a playlist or channel."""
+
+    CHANNEL = "https://www.youtube.com/@name"
+    MESSAGE = "this link is a playlist or channel; add --playlist"
+
+    def answer(self, line):
+        done = mock.Mock(returncode=0, stdout=line, stderr="")
+        return mock.patch("ytt.youtube.run_ytdlp", return_value=done)
+
+    def test_channel_link_is_an_error_and_not_cached(self):
+        line = json.dumps({"_type": "playlist", "id": "UC1", "title": "Name", "entries": []})
+        for _ in range(2):
+            with self.answer(line) as run, self.assertRaisesRegex(VideoError, self.MESSAGE):
+                self.new().metadata(self.CHANNEL)
+            run.assert_called_once()  # not from the cache
+
+    def test_streamed_playlist_is_an_error_and_not_cached(self):
+        line = json.dumps({"_type": "playlist", "id": url("a1")[-11:], "entries": []})
+        self.yt.stream_metadata([url("a1")])
+        stream = mock.patch.object(self.yt, "_read_stream_line", side_effect=[line, ""])
+        with stream, self.answer(line), self.assertRaisesRegex(VideoError, self.MESSAGE):
+            self.yt.metadata(url("a1"))
+        self.assertIsNone(self.yt.cache.get_json("meta", url("a1")))
+
+    def test_channel_link_writes_nothing_and_starts_no_asr(self):
+        line = json.dumps({"_type": "playlist", "id": "UC1", "title": "Name", "entries": []})
+        err = io.StringIO()
+        with self.answer(line), mock.patch.object(
+            cli, "YouTube", return_value=self.yt
+        ), mock.patch.object(asr, "transcribe_audio") as transcribe, contextlib.redirect_stderr(
+            err
+        ):
+            self.assertEqual(cli.main([self.CHANNEL, "--asr", "always"]), 1)
+        transcribe.assert_not_called()
+        self.assertIn(self.MESSAGE, err.getvalue())
+
+
+class PrintedPathTests(StreamCase):
+    def run_two(self, stdout):
+        """Start ytt on two videos, the second of which hangs."""
+        code = (
+            "import sys; from ytt import cli\n"
+            "def one(url, *_):\n"
+            "    if url[-11] == 'h': input()\n"
+            "    print('done', url[-11:], file=sys.stderr, flush=True)\n"
+            "    return object(), [url[-11:]]\n"
+            "cli.process_one = one; sys.exit(cli.main(sys.argv[1:]))"
+        )
+        src = os.path.join(os.path.dirname(__file__), "..", "src")
+        path = os.path.dirname(self.ytdlp) + os.pathsep + os.environ["PATH"]
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code, url("a1"), url("h2"), "-q", "--delay", "0"],
+            env=dict(os.environ, PYTHONPATH=src, PATH=path),
+            stdin=subprocess.PIPE,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(proc.kill)
+        return proc
+
+    def test_a_pipe_sees_each_path_at_once(self):
+        proc = self.run_two(subprocess.PIPE)
+        self.assertEqual(proc.stderr.readline().split(), ["done", "a1000000000"])
+        reader = threading.Thread(target=lambda: seen.append(proc.stdout.readline()), daemon=True)
+        seen = []
+        reader.start()
+        reader.join(10)
+        self.assertEqual(seen, ["a1000000000\n"])
+        proc.communicate("\n", timeout=20)
+
+    def test_a_reader_that_left_does_not_stop_the_run(self):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        proc = self.run_two(write_end)
+        os.close(write_end)
+        _, err = proc.communicate("\n", timeout=20)
+        self.assertEqual((proc.returncode, err.count("done")), (0, 2), err)
 
 
 class CleanupTests(StreamCase):

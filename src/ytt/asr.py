@@ -370,6 +370,7 @@ def audio_download_command(
         ytdlp,
         "-f",
         "bestaudio/best",
+        "--no-playlist",
         "-x",
         "--audio-format",
         "wav",

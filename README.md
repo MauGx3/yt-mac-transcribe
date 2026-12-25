@@ -130,6 +130,10 @@ ytt "https://www.youtube.com/watch?v=aircAruvnKk&t=30s"
 | Transcribe the audio myself, even if captions exist | `ytt URL --asr always` (see [the next section](#videos-without-captions-transcribing-on-your-mac)) |
 | See what it's doing, step by step | `ytt URL -v --stats` |
 
+**About playlist links.** A link copied while a playlist is open
+(`watch?v=…&list=…`) gives you that one video. Add `--playlist` to get the
+whole playlist.
+
 **About batch files.** A batch file is a plain text file with one YouTube link
 per line. Blank lines and lines that start with `#` are skipped. `ytt` waits a
 second or two between videos so YouTube doesn't block you, and a few seconds

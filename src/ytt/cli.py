@@ -695,6 +695,19 @@ def exit_on_signals() -> Iterator[None]:
             signal.signal(num, handler)
 
 
+def print_paths(paths: List[str]) -> None:
+    """Print paths at once, so that a pipe sees each file as it is written.
+
+    A reader that has left (``ytt … | head -1``) does not stop the run: the
+    files are what it is for.
+    """
+    try:
+        for path in paths:
+            print(path, flush=True)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def process_all(urls: List[str], args, log: Log, cache: Cache, yt_probe: YouTube) -> int:
     """Transcribe every video behind ``urls`` in order. Returns the exit code."""
     failed: List[str] = []
@@ -771,8 +784,7 @@ def process_all(urls: List[str], args, log: Log, cache: Cache, yt_probe: YouTube
                 # [AI-GENERATED] Originals were saved; surface them, but count
                 # the URL as failed so batch summaries and exit codes are honest.
                 log.error(str(exc))
-                for p in exc.written:
-                    print(p)
+                print_paths(exc.written)
                 failed.append(url)
                 break
             except KeyboardInterrupt:
@@ -784,8 +796,7 @@ def process_all(urls: List[str], args, log: Log, cache: Cache, yt_probe: YouTube
                 break
         if succeeded:
             ok += 1
-            for p in paths:
-                print(p)
+            print_paths(paths)
 
     total = len(expanded) + len(urls) - len(valid)
     if multi or failed:

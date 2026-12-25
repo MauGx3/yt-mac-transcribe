@@ -24,6 +24,7 @@ describes what you see, why it happens, and how to fix it.
 - [The transcript has lots of mistakes](#the-transcript-has-lots-of-mistakes)
 - [I get an old result after a video changed](#i-get-an-old-result-after-a-video-changed)
 - [The local cleanup step failed](#the-local-cleanup-step-failed)
+- [This link is a playlist or channel](#this-link-is-a-playlist-or-channel)
 - [Only part of a batch or playlist worked](#only-part-of-a-batch-or-playlist-worked)
 - [Mac app problems](#mac-app-problems)
 - [Reporting a bug](#reporting-a-bug)
@@ -215,6 +216,13 @@ causes:
 See the [AI features guide](ai-features.md#problems) for more, and
 [local-rewriting.md](local-rewriting.md#failure-behavior) for the technical
 details.
+
+## This link is a playlist or channel
+
+You see `this link is a playlist or channel; add --playlist`.
+
+The link doesn't lead to a single video. To transcribe every video behind it,
+run `ytt "LINK" --playlist`. For one video, open it and copy its own link.
 
 ## Only part of a batch or playlist worked
 
