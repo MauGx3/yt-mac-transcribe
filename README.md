@@ -130,10 +130,14 @@ ytt "https://www.youtube.com/watch?v=aircAruvnKk&t=30s"
 | Transcribe the audio myself, even if captions exist | `ytt URL --asr always` (see [the next section](#videos-without-captions-transcribing-on-your-mac)) |
 | See what it's doing, step by step | `ytt URL -v --stats` |
 
+**About playlist links.** A link copied while a playlist is open
+(`watch?v=…&list=…`) gives you that one video. Add `--playlist` to get the
+whole playlist.
+
 **About batch files.** A batch file is a plain text file with one YouTube link
-per line. Blank lines and lines that start with `#` are skipped. `ytt` waits one
-second between videos so YouTube doesn't block you. Change that with
-`--delay 3`.
+per line. Blank lines and lines that start with `#` are skipped. `ytt` waits a
+second or two between videos so YouTube doesn't block you, and a few seconds
+more after a video that needed several tries. To wait longer, use `--delay 3`.
 
 **About languages.** `-l` takes a list in order of preference. `ytt` picks
 creator-written captions in your first language if they exist, then YouTube's
@@ -370,7 +374,7 @@ Local transcription
       --list-models        list models and whether they're downloaded, then exit
 
 Being polite to YouTube
-      --delay SECS         pause between videos (default: 1.0)
+      --delay SECS         shortest pause between videos (default: 1.0)
       --retries N          retry a failed video (default: 1)
       --cookies-from-browser BROWSER
                            use your browser's YouTube login (chrome, firefox, safari…)
@@ -438,7 +442,10 @@ step-by-step fixes.
 
 Captions are cached in `~/.cache/yt-transcribe` for a week, and video details
 for an hour, so running the same video again is quick and puts less load on
-YouTube. The cache folder is private to your user account, keeps only the few
+YouTube. If a video's captions are still cached, `ytt` also reuses its older
+details for up to a day, or for as long as the captions are kept when they are
+creator-written ones in your first language. Add `--no-cache` to pick up a
+changed title or newly added captions right away. The cache folder is private to your user account, keeps only the few
 video details `ytt` needs, and deletes expired entries about once a day.
 
 **How fast is it?** With captions, a transcript usually takes a few seconds, and

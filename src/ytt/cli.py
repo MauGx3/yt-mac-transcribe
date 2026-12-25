@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import sys
+import threading
 import time
-from typing import List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from . import __version__
 from . import asr as asr_mod
@@ -20,7 +23,15 @@ from .review import build_review, render_review
 from .rewriter import rewrite_transcript
 from .segments import quality_report
 from .util import Log, Timer, fmt_duration, fmt_elapsed, fmt_int, sanitize_filename
-from .youtube import InvalidURL, RateLimited, VideoError, YouTube, YtDlpMissing, validate_url
+from .youtube import (
+    InvalidURL,
+    RateLimited,
+    VideoError,
+    YouTube,
+    YtDlpMissing,
+    validate_url,
+    video_link,
+)
 
 DEFAULT_LANGS = ["en"]
 # Exit code when a batch or playlist run wrote some transcripts but not all.
@@ -124,7 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=1.0,
         metavar="SECS",
-        help="pause between videos in batch/playlist runs to avoid "
+        help="shortest pause between videos in batch/playlist runs to avoid "
         "HTTP 429 throttling (default: %(default)s)",
     )
     p.add_argument(
@@ -203,6 +214,28 @@ def collect_urls(args) -> List[str]:
                 if line:
                     urls.append(line)
     return urls
+
+
+def parse_langs(value: str) -> List[str]:
+    return [s.strip() for s in value.split(",") if s.strip()]
+
+
+def reuse_langs(args) -> Optional[List[str]]:
+    """Languages for reusing expired metadata; ``None`` when it must be fresh."""
+    if args.list_tracks or args.asr == "always":
+        return None
+    return parse_langs(args.langs)
+
+
+def request_gap(delay: float) -> float:
+    """Seconds each YouTube request is given in a batch run with ``--delay``.
+
+    Video details are read while captions are fetched, which would double the
+    request rate of doing one after the other. One request per ``delay`` plus
+    a typical caption fetch keeps it below 45 a minute by default. The gap
+    stops growing there: a longer ``--delay`` is a longer pause on its own.
+    """
+    return min(delay, 1.0) + 0.4
 
 
 def _looks_like_file(out: str) -> bool:
@@ -379,7 +412,8 @@ def process_one(
         yt = YouTube(log, cookies=args.cookies_from_browser, cache=cache)
     timer = Timer()
 
-    meta = yt.metadata(url)
+    langs = parse_langs(args.langs)
+    meta = yt.metadata(url, reuse_langs(args), any_quality=args.asr == "never")
     vid = meta.get("id") or "video"
     title = meta.get("title") or vid
     log.info("▸ %s" % title)
@@ -398,7 +432,6 @@ def process_one(
             log.info("  %-16s %-14s %s" % (t.lang, t.kind, ",".join(t.formats)))
         return None, []
 
-    langs = [s.strip() for s in args.langs.split(",") if s.strip()]
     warnings: List[str] = []
     transcript: Optional[Transcript] = None
 
@@ -472,7 +505,7 @@ def process_one(
                 log.debug("ASR cache hit")
             else:
                 segments = asr_mod.transcribe_audio(
-                    url,
+                    video_link(vid, url),
                     args.model,
                     log,
                     lang=lang,
@@ -627,7 +660,56 @@ def main(argv: Optional[List[str]] = None) -> int:
     except YtDlpMissing as exc:
         log.error(str(exc))
         return 2
+    with exit_on_signals():
+        try:
+            return process_all(urls, args, log, cache, yt_probe)
+        finally:
+            # Also on Ctrl-C: never leave a yt-dlp running behind.
+            yt_probe.close()
 
+
+@contextlib.contextmanager
+def exit_on_signals() -> Iterator[None]:
+    """Make SIGTERM and SIGHUP raise :class:`SystemExit`, so cleanup runs.
+
+    The macOS app cancels with SIGTERM, and closing a terminal sends SIGHUP.
+    Either would end ytt at once and leave its yt-dlp reading more videos.
+    """
+    previous: Dict[int, Any] = {}
+
+    def leave(signum: int, _frame: Any) -> None:
+        for num in previous:
+            signal.signal(num, signal.SIG_IGN)  # nothing may cut the cleanup short
+        raise SystemExit(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+            num = getattr(signal, name, None)
+            # Under nohup, SIGHUP is ignored and must stay so.
+            if num is not None and signal.getsignal(num) not in (signal.SIG_IGN, None):
+                previous[num] = signal.signal(num, leave)
+    try:
+        yield
+    finally:
+        for num, handler in previous.items():
+            signal.signal(num, handler)
+
+
+def print_paths(paths: List[str]) -> None:
+    """Print paths at once, so that a pipe sees each file as it is written.
+
+    A reader that has left (``ytt … | head -1``) does not stop the run: the
+    files are what it is for.
+    """
+    try:
+        for path in paths:
+            print(path, flush=True)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def process_all(urls: List[str], args, log: Log, cache: Cache, yt_probe: YouTube) -> int:
+    """Transcribe every video behind ``urls`` in order. Returns the exit code."""
     failed: List[str] = []
     valid: List[str] = []
     for url in urls:
@@ -651,19 +733,23 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     multi = len(expanded) > 1
     if multi:
-        n = yt_probe.prefetch_metadata(expanded)
-        if n:
-            log.debug("prefetched metadata for %d video(s)" % n)
+        yt_probe.stream_metadata(expanded, reuse_langs(args), any_quality=args.asr == "never")
     ok = 0
     requests_before = yt_probe.requests
+    started = time.monotonic()
     for i, url in enumerate(expanded, 1):
         if multi:
             log.info("\n[%d/%d] %s" % (i, len(expanded), url))
         if multi and i > 1 and args.delay > 0 and yt_probe.requests > requests_before:
             # Be polite; YouTube 429s on bursts. Skipped when the previous
-            # video came entirely from the cache.
-            time.sleep(args.delay)
+            # video came entirely from the cache. A video normally costs two
+            # requests, one for its details and one for its captions, but five
+            # when YouTube answers with blank captions.
+            requests = yt_probe.requests - requests_before
+            left = started + requests * request_gap(args.delay) - time.monotonic()
+            time.sleep(max(args.delay, left))
         requests_before = yt_probe.requests
+        started = time.monotonic()
 
         attempts = max(1, args.retries + 1)
         transcript = None
@@ -698,8 +784,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 # [AI-GENERATED] Originals were saved; surface them, but count
                 # the URL as failed so batch summaries and exit codes are honest.
                 log.error(str(exc))
-                for p in exc.written:
-                    print(p)
+                print_paths(exc.written)
                 failed.append(url)
                 break
             except KeyboardInterrupt:
@@ -711,8 +796,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 break
         if succeeded:
             ok += 1
-            for p in paths:
-                print(p)
+            print_paths(paths)
 
     total = len(expanded) + len(urls) - len(valid)
     if multi or failed:

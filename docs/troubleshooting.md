@@ -24,6 +24,7 @@ describes what you see, why it happens, and how to fix it.
 - [The transcript has lots of mistakes](#the-transcript-has-lots-of-mistakes)
 - [I get an old result after a video changed](#i-get-an-old-result-after-a-video-changed)
 - [The local cleanup step failed](#the-local-cleanup-step-failed)
+- [This link is a playlist or channel](#this-link-is-a-playlist-or-channel)
 - [Only part of a batch or playlist worked](#only-part-of-a-batch-or-playlist-worked)
 - [Mac app problems](#mac-app-problems)
 - [Reporting a bug](#reporting-a-bug)
@@ -124,13 +125,20 @@ The command above is still the proper fix, because other Python programs need
 it too. If you set the `SSL_CERT_FILE` environment variable, `ytt` always uses
 that file.
 
+If YouTube's caption server simply doesn't answer, `ytt` gives up on it after
+two tries, usually of 30 seconds each, and asks `yt-dlp` instead, for another
+minute at most. `ytt URL -v` then shows `timed out`. This is a network problem:
+check your connection or VPN and run the command again.
+
 ## HTTP 429: YouTube is throttling you
 
 YouTube limits how many requests one connection can make in a short time. `ytt`
 waits and retries once, then tells you it's being throttled.
 
 - Wait a few minutes and try again. The block usually lifts quickly.
-- Slow down batches: `--delay 5`.
+- Slow down batches: `--delay 5`. The pause between videos is never shorter
+  than this, and with the default of 1 second it is often a little longer:
+  up to about seven seconds after a video whose captions came back blank.
 - Use your browser's YouTube login: `--cookies-from-browser chrome` (or
   `firefox`, `safari`, `edge`, `brave`).
 - Re-running a video you've already done reuses its cached captions.
@@ -180,8 +188,11 @@ Things to try, from least to most effort:
 
 ## I get an old result after a video changed
 
-Captions are cached for a week, and video details for an hour. To skip the cache for one run,
-use `--no-cache`. To delete everything cached, use `ytt --clear-cache`. The
+Captions are cached for a week, and video details for an hour. While a video's
+captions are cached, `ytt` keeps using its old details (title, list of caption
+languages) for up to a day, or a week for creator-written captions in your first
+language. `ytt URL -v` says `reusing expired metadata` when it does. To skip the
+cache for one run, use `--no-cache`. To delete everything cached, use `ytt --clear-cache`. The
 cache lives in `~/.cache/yt-transcribe`.
 
 ## The local cleanup step failed
@@ -205,6 +216,13 @@ causes:
 See the [AI features guide](ai-features.md#problems) for more, and
 [local-rewriting.md](local-rewriting.md#failure-behavior) for the technical
 details.
+
+## This link is a playlist or channel
+
+You see `this link is a playlist or channel; add --playlist`.
+
+The link doesn't lead to a single video. To transcribe every video behind it,
+run `ytt "LINK" --playlist`. For one video, open it and copy its own link.
 
 ## Only part of a batch or playlist worked
 
