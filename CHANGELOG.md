@@ -46,6 +46,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The macOS app accepts `3` for batch and playlist runs and keeps the
   transcripts that were written.
 
+### Fixed
+
+- A caption server that never answers now usually costs about two minutes per
+  video instead of more than seven: after a timeout `ytt` goes straight to
+  `yt-dlp` rather than trying every caption format, and stops that after a
+  minute.
+- One failed caption download no longer leaves an unreadable copy in the cache
+  that made the video look caption-less for a week. Such entries left by older
+  versions are ignored.
+
 ## [0.1.0] - 2026-11-03
 
 First packaged release: the `ytt` command-line transcriber and a native macOS app.

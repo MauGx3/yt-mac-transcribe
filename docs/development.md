@@ -110,7 +110,7 @@ The main flow starts in `ytt.cli.main()`:
 5. `YouTube.metadata()` runs `yt-dlp -J --skip-download` to obtain metadata and caption URLs in one call.
 6. `YouTube.tracks()` converts the metadata dictionaries into `Track` objects and removes unsupported pseudo-tracks such as `live_chat`.
 7. `YouTube.pick_track()` selects a source by tier: manual captions, original YouTube ASR, then machine translation.
-8. `YouTube.fetch_track()` fetches the preferred caption format directly and validates it through `parse_any()`.
+8. `YouTube.fetch_track()` fetches the first of `json3`, `vtt` and `srt` that holds captions directly and validates it through `parse_any()`. A caption host that times out is not asked for other formats; `yt-dlp` fetches the captions instead, within `SUBTITLE_TIMEOUT`, so a silent host costs about two minutes in the usual case. The 30-second limit of a direct request applies to each IP address of the host, so one that is silent on several addresses takes longer.
 9. The parser creates `Segment` and optional `Word` objects.
 10. `clean_segments()` normalizes text, removes rolling-window duplicates, and repairs cue timings.
 11. `quality_report()` decides whether the result is usable. Problems trigger local ASR when `--asr auto` is active.
@@ -162,7 +162,7 @@ Do not solve these rules separately in each formatter. If a new caption shape fa
 
 When a payload format is added:
 
-1. Add it to `CAPTION_FORMATS` and the preferred order only if it is actually supported.
+1. Add it to `CAPTION_FORMATS`, and to `PREFERRED_FORMATS` once `parse_any()` reads it. Only preferred formats are ever requested.
 2. Implement parsing in `captions.py`.
 3. Keep `parse_any()` format detection explicit.
 4. Add malformed, empty, and representative real-shape fixtures.
@@ -170,7 +170,7 @@ When a payload format is added:
 
 ## Cache behavior
 
-The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale.
+The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale. A payload that parses to no segments is never cached, and an existing entry like that counts as a miss, so one bad response cannot stick for a week.
 
 Use these commands while debugging cache behavior:
 
@@ -209,7 +209,7 @@ Test categories:
 | Rewriting | `tests/test_rewriter.py`, `tests/test_rewrite_cli.py`, `tests/test_rewrite_runner.py` | rewrite protocol, CLI wiring, bundled runner |
 | Exit codes | `tests/test_exit_codes.py` | 0/1/2/3 exit status for single and batch runs |
 | TLS | `tests/test_tls.py` | CA bundle fallback order |
-| Fetch and format | `tests/test_fetch_format.py` | caption format detection on fetch |
+| Fetch and format | `tests/test_fetch_format.py`, `tests/test_caption_fetch.py` | caption format detection on fetch, silent hosts, empty payloads |
 | Live robustness | `tests/sweep.py` | parser crashes, overlaps, duplicates, quality false positives |
 | Performance | `tests/benchmark.py` | caption path timing and ASR comparison |
 

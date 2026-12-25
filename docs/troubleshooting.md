@@ -124,6 +124,11 @@ The command above is still the proper fix, because other Python programs need
 it too. If you set the `SSL_CERT_FILE` environment variable, `ytt` always uses
 that file.
 
+If YouTube's caption server simply doesn't answer, `ytt` gives up on it after
+two tries, usually of 30 seconds each, and asks `yt-dlp` instead, for another
+minute at most. `ytt URL -v` then shows `timed out`. This is a network problem:
+check your connection or VPN and run the command again.
+
 ## HTTP 429: YouTube is throttling you
 
 YouTube limits how many requests one connection can make in a short time. `ytt`

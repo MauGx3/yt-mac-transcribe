@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -27,12 +28,18 @@ from .tls import ssl_context
 from .util import Log
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
-PREFERRED_FORMATS = ("json3", "srv3", "vtt", "srv1", "ttml", "srt")
+# Formats parse_any() reads, best first. Only these are worth a request.
+PREFERRED_FORMATS = ("json3", "vtt", "srt")
+
+# Limit for the yt-dlp run that fetches one caption file. It is often tried
+# after a silent caption host has already cost a minute.
+SUBTITLE_TIMEOUT = 60
 
 # Pseudo-tracks YouTube advertises that are not subtitles at all (e.g. the
 # live-chat replay, whose "json" payload is an HTML page).
 EXCLUDED_LANGS = {"live_chat"}
-# Caption payload formats we can actually parse.
+# Caption formats YouTube offers for real subtitles. The XML ones (srv*, ttml)
+# are listed by --list-tracks but never fetched: there is no parser for them.
 CAPTION_FORMATS = {"json3", "srv3", "srv2", "srv1", "vtt", "ttml", "srt"}
 
 
@@ -81,6 +88,28 @@ class RateLimited(VideoError):
     The throttle is per-IP, so retrying other caption formats is pointless —
     the caller should back off and retry the whole video instead.
     """
+
+
+class CaptionTimeout(VideoError):
+    """The caption host did not answer in time.
+
+    Every format lives on the same host, so the others would hang as well.
+    """
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    # urllib wraps connect timeouts in URLError; socket.timeout is a separate
+    # class before Python 3.10.
+    return isinstance(getattr(exc, "reason", exc), (TimeoutError, socket.timeout))
+
+
+def _is_empty_track(payload: str, fmt: str) -> bool:
+    """Whether a payload without cues is a real, empty caption file.
+
+    A blank body or an HTML error page also parses to nothing, but says
+    nothing about the track. parse_json3() already rejects anything but JSON.
+    """
+    return fmt == "json3" or payload.lstrip("\ufeff \t\r\n").startswith("WEBVTT")
 
 
 @dataclass
@@ -313,6 +342,7 @@ class YouTube:
     # ----------------------------------------------------------------- payload
     def fetch_text(self, url: str, retries: int = 2, timeout: int = 30) -> str:
         last: Optional[Exception] = None
+        timed_out = False  # on any attempt: a reset after a timeout is no recovery
         for attempt in range(retries):
             try:
                 req = urllib.request.Request(
@@ -334,17 +364,23 @@ class YouTube:
                 if exc.code in (500, 502, 503, 504):
                     time.sleep(1.2 * (attempt + 1))
                     continue
+                if timed_out:
+                    break
                 raise
             except Exception as exc:  # network hiccup
                 last = exc
+                timed_out = timed_out or _is_timeout(exc)
                 time.sleep(0.8 * (attempt + 1))
-        raise VideoError("could not fetch caption payload: %s" % last)
+        cls = CaptionTimeout if timed_out else VideoError
+        raise cls("could not fetch caption payload: %s" % last)
 
     def fetch_track(self, track: Track, video_url: str) -> Tuple[str, Optional[str]]:
         """Fetch a caption payload, preferring direct HTTP over yt-dlp.
 
         Tries each available format until one yields a payload we can actually
         parse, since YouTube occasionally serves an HTML error page for a track.
+        A payload without any cue is neither accepted nor cached while another
+        source may still have the captions.
         Returns (payload, format). The format is ``None`` when it is not known
         (cache hits and the yt-dlp fallback), so callers should let
         :func:`parse_any` detect it from the payload.
@@ -360,35 +396,69 @@ class YouTube:
     def _fetch(
         self, track: Track, video_url: str
     ) -> Tuple[str, Optional[str], Optional[List[Segment]]]:
-        cached = self.cache.get_text("cap", video_url, track.lang, track.kind)
+        cached = self._cached_caption(track, video_url)
         if cached is not None:
             self.log.debug("caption cache hit (%s)" % track.lang)
-            return cached, None, None
+            return cached[0], None, cached[1]
 
-        order = [f for f in PREFERRED_FORMATS if f in track.urls]
-        order += [f for f in track.urls if f not in order]
         last_exc: Optional[Exception] = None
-
-        for fmt in order:
+        empty: Optional[Tuple[str, str]] = None  # first (payload, fmt) without cues
+        limited = False
+        for fmt in PREFERRED_FORMATS:
+            if fmt not in track.urls:
+                continue
             try:
                 payload = self.fetch_text(track.urls[fmt])
                 segments = parse_any(payload, fmt)  # validate before committing
-                self.cache.set_text(payload, "cap", video_url, track.lang, track.kind)
-                return payload, fmt, segments
             except RateLimited:
                 # Throttled at the IP level — other formats will fail the same
                 # way, so go straight to the yt-dlp fallback.
                 self.log.debug("rate limited; trying yt-dlp fallback")
-                try:
-                    return self._fetch_via_ytdlp(track, video_url), None, None
-                except VideoError as exc:
-                    raise RateLimited(str(exc)) from exc
+                limited = True
+                break
             except Exception as exc:
                 last_exc = exc
                 self.log.debug("format %s unusable for %s: %s" % (fmt, track.lang, exc))
+                if isinstance(exc, CaptionTimeout):
+                    break
+                continue
+            if segments:
+                self.cache.set_text(payload, "cap", video_url, track.lang, track.kind)
+                return payload, fmt, segments
+            self.log.debug("format %s has no captions for %s" % (fmt, track.lang))
+            if empty is None or not _is_empty_track(*empty):
+                empty = (payload, fmt)
 
-        self.log.debug("all direct formats failed (%s); falling back to yt-dlp" % last_exc)
-        return self._fetch_via_ytdlp(track, video_url), None, None
+        if empty is not None and _is_empty_track(*empty):
+            return empty[0], empty[1], []
+        if not limited:
+            self.log.debug("no direct format worked (%s); falling back to yt-dlp" % last_exc)
+        try:
+            return self._fetch_via_ytdlp(track, video_url), None, None
+        except RateLimited:
+            raise
+        except VideoError as exc:
+            if limited:
+                raise RateLimited(str(exc)) from exc
+            if empty is not None:
+                return empty[0], empty[1], []
+            raise
+
+    def _cached_caption(self, track: Track, video_url: str) -> Optional[Tuple[str, List[Segment]]]:
+        """The cached payload and its segments, if it still holds any caption.
+
+        Older versions cached payloads they could not read; those entries
+        parse to nothing and count as misses.
+        """
+        payload = self.cache.get_text("cap", video_url, track.lang, track.kind)
+        if payload is None:
+            return None
+        try:
+            segments = parse_any(payload)
+        except Exception as exc:
+            self.log.debug("cached captions are unreadable: %s" % exc)
+            return None
+        return (payload, segments) if segments else None
 
     def _fetch_via_ytdlp(self, track: Track, video_url: str) -> str:
         """Last-resort path: let yt-dlp write one subtitle file, then read it."""
@@ -406,7 +476,12 @@ class YouTube:
                 "--no-warnings",
                 "--write-auto-subs" if auto else "--write-subs",
             ]
-            proc = self._run(args, [video_url])
+            try:
+                proc = self._run(args, [video_url], timeout=SUBTITLE_TIMEOUT)
+            except subprocess.TimeoutExpired as exc:
+                raise VideoError(
+                    "yt-dlp did not fetch the captions within %d seconds" % SUBTITLE_TIMEOUT
+                ) from exc
             files = sorted(glob.glob(os.path.join(tmpdir, "sub*")))
             if not files:
                 err = _clean_error(proc.stderr) or "unknown reason"
