@@ -467,7 +467,7 @@ def process_one(
         asr_key = ("asr", vid, args.engine, args.model, lang)
         try:
             cached = cache.get_json(*asr_key) if cache is not None else None
-            if cached is not None:
+            if cached:  # an empty result is never trusted, so run ASR again
                 segments = segments_from_data(cached)
                 log.debug("ASR cache hit")
             else:
@@ -480,8 +480,9 @@ def process_one(
                     cookies=args.cookies_from_browser,
                     info=meta,
                 )
-                if cache is not None:
+                if cache is not None and segments:
                     # Local ASR takes minutes; never redo it for the same video.
+                    # An empty result is more likely a glitch, so let a rerun retry.
                     cache.set_json(segments_to_data(segments), *asr_key)
             transcript = asr_mod.transcript_from_asr(meta, segments, args.model, lang=lang)
             log.info(
