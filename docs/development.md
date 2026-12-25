@@ -107,7 +107,7 @@ The main flow starts in `ytt.cli.main()`:
 2. Collect direct URLs and optional batch-file URLs.
 3. Expand playlists when requested.
 4. For each video, call `process_one()`.
-5. `YouTube.metadata()` runs `yt-dlp -J --skip-download` to obtain metadata and caption URLs in one call.
+5. `YouTube.metadata()` runs `yt-dlp -J --skip-download` to obtain metadata and caption URLs in one call. In batch and playlist runs it reads them from a shared `yt-dlp -j` process instead (see [Streaming playlist metadata](#streaming-playlist-metadata)).
 6. `YouTube.tracks()` converts the metadata dictionaries into `Track` objects and removes unsupported pseudo-tracks such as `live_chat`.
 7. `YouTube.pick_track()` selects a source by tier: manual captions, original YouTube ASR, then machine translation.
 8. `YouTube.fetch_track()` fetches the first of `json3`, `vtt` and `srt` that holds captions directly and validates it through `parse_any()`. A caption host that times out is not asked for other formats; `yt-dlp` fetches the captions instead, within `SUBTITLE_TIMEOUT`, so a silent host costs about two minutes in the usual case. The 30-second limit of a direct request applies to each IP address of the host, so one that is silent on several addresses takes longer.
@@ -117,6 +117,18 @@ The main flow starts in `ytt.cli.main()`:
 12. `formatter.render()` writes the requested output formats.
 
 The important boundary is that formatters consume cleaned `Segment` objects. Parser and cleanup changes should not need to know how SRT, VTT, JSON, or Markdown are rendered.
+
+### Streaming playlist metadata
+
+`YouTube.stream_metadata()` takes the whole list, and `YouTube.metadata()` then starts one `yt-dlp` process per 20 uncached videos and reads its output line by line, so the first transcript is written while later videos are still being read. Keep these properties when changing it:
+
+- `yt-dlp` prints videos in the order given. A later video's line means the current one was skipped, so it is fetched on its own right away, which also yields its error message.
+- Look-ahead is bounded: `ytt` reads no line before it needs it, so `yt-dlp` blocks on the full pipe, and it never gets more than 20 videos.
+- Its stderr goes to `/dev/null`; an unread pipe would block it.
+- A dead or stuck process (180 s without a line) sends the rest of its videos to the per-video call.
+- `YouTube.close()` stops and reaps the process with everything it started: the standalone `yt-dlp` binary is a launcher whose child does the work. For that it runs in a session of its own, so Ctrl-C reaches only `ytt`. `run_ytdlp()` does the same for the calls that read one video, list a playlist or download audio.
+- `cli.main()` calls `close()` in a `finally` and turns SIGTERM (Cancel in the macOS app) and SIGHUP into `SystemExit`, so none of these leaves `yt-dlp` behind.
+- Details and captions are fetched at the same time, so `request_gap()` in `cli.py` spaces videos to at most about 45 requests a minute at the default `--delay`. Every request a video took counts, for example five when its captions come back blank: details, three formats and the `yt-dlp` fallback. `--delay` is always the shortest pause between two videos.
 
 ## Caption data model
 
@@ -209,6 +221,7 @@ Test categories:
 | Rewriting | `tests/test_rewriter.py`, `tests/test_rewrite_cli.py`, `tests/test_rewrite_runner.py` | rewrite protocol, CLI wiring, bundled runner |
 | Exit codes | `tests/test_exit_codes.py` | 0/1/2/3 exit status for single and batch runs |
 | TLS | `tests/test_tls.py` | CA bundle fallback order |
+| Playlist streaming | `tests/test_stream_metadata.py` | shared `yt-dlp` runs, skipped videos, cleanup, request pace |
 | Fetch and format | `tests/test_fetch_format.py`, `tests/test_caption_fetch.py` | caption format detection on fetch, silent hosts, empty payloads |
 | Live robustness | `tests/sweep.py` | parser crashes, overlaps, duplicates, quality false positives |
 | Performance | `tests/benchmark.py` | caption path timing and ASR comparison |

@@ -88,7 +88,7 @@ class TimeoutTests(CaptionFetchCase):
     def test_stuck_fallback_is_a_video_error(self):
         self.answers = dict.fromkeys(FORMATS, socket.timeout("t"))
         stuck = subprocess.TimeoutExpired("yt-dlp", 60)
-        with mock.patch("subprocess.run", side_effect=stuck) as run, self.assertRaisesRegex(
+        with mock.patch("ytt.youtube.run_ytdlp", side_effect=stuck) as run, self.assertRaisesRegex(
             VideoError, "within 60 seconds"
         ):
             self.texts()

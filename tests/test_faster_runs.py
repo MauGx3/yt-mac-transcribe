@@ -1,4 +1,4 @@
-"""--rewrite-from, the ASR cache, metadata prefetch and reuse, and timeouts."""
+"""--rewrite-from, the ASR cache, metadata reuse, and timeouts."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from ytt.formatter import render_json
 from ytt.model import Transcript, segments_from_data, segments_to_data, transcript_from_json
 from ytt.segments import Segment, Word
 from ytt.util import Log
-from ytt.youtube import YouTube, video_id
+from ytt.youtube import video_id
 
 RUNNER = [
     sys.executable,
@@ -126,24 +126,11 @@ class AudioDownloadTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-t") + 1], "6")
 
 
-class PrefetchTests(unittest.TestCase):
+class VideoIdTests(unittest.TestCase):
     def test_video_id(self):
         self.assertEqual(video_id("https://www.youtube.com/watch?v=aircAruvnKk&t=3"), "aircAruvnKk")
         self.assertEqual(video_id("https://youtu.be/aircAruvnKk"), "aircAruvnKk")
         self.assertIsNone(video_id("https://www.youtube.com/playlist?list=PL1"))
-
-    def test_one_process_for_many_videos(self):
-        with mock.patch("shutil.which", return_value="/usr/bin/yt-dlp"):
-            yt = YouTube(Log(quiet=True))
-        urls = ["https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb"]
-        lines = "\n".join(json.dumps({"id": u[-11:], "title": u[-1]}) for u in urls)
-        with mock.patch(
-            "subprocess.run", return_value=mock.Mock(returncode=1, stdout=lines)
-        ) as run:
-            self.assertEqual(yt.prefetch_metadata(urls), 2)
-            self.assertEqual(yt.metadata(urls[1])["title"], "b")
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0][-3:], ["--", *urls])
 
 
 class TimeoutTests(unittest.TestCase):

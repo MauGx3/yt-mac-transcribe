@@ -6,14 +6,17 @@ need to download audio or run ffmpeg on the caption path.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -31,6 +34,12 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML,
 # Formats parse_any() reads, best first. Only these are worth a request.
 PREFERRED_FORMATS = ("json3", "vtt", "srt")
 
+# Videos per streaming yt-dlp process. Also the most that can be read ahead:
+# usually yt-dlp blocks on the pipe after one or two videos, because each
+# prints more than the pipe holds, but short lines could all fit.
+STREAM_CHUNK = 20
+# Longest wait for the next video's details from a streaming yt-dlp.
+STREAM_LINE_TIMEOUT = 180
 # Limit for the yt-dlp run that fetches one caption file. It is often tried
 # after a silent caption host has already cost a minute.
 SUBTITLE_TIMEOUT = 60
@@ -183,6 +192,58 @@ def _is_rate_limited(stderr: str) -> bool:
     return "HTTP Error 429" in (stderr or "") or "Too Many Requests" in (stderr or "")
 
 
+def _stop(proc: subprocess.Popen) -> None:
+    """End a child started with ``start_new_session``, and all it started.
+
+    The standalone yt-dlp binary is a launcher whose child does the work, so
+    ending the launcher alone would leave yt-dlp reading. SIGTERM first: it
+    lets the launcher remove its temporary files.
+    """
+    if proc.returncode is not None:
+        return
+    if os.name != "posix":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10
+            )
+        proc.kill()
+        proc.wait()
+        return
+    try:
+        with contextlib.suppress(OSError):  # already gone
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+def run_ytdlp(cmd: List[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+    """``subprocess.run`` that ends everything yt-dlp started when interrupted.
+
+    That is on a timeout, Ctrl-C, or a signal turned into ``SystemExit``.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except BaseException:
+        _stop(proc)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 class YouTube:
     def __init__(
         self,
@@ -200,11 +261,17 @@ class YouTube:
                 "(or `pipx install yt-dlp`)."
             )
         self.ytdlp = ytdlp
-        # Network round trips made so far (yt-dlp runs and HTTP fetches), so
-        # batch runs only pause between videos that actually hit YouTube.
+        # Videos read by yt-dlp and HTTP fetches so far, so batch runs only
+        # pause between videos that actually hit YouTube.
         self.requests = 0
-        # Full metadata from prefetch_metadata(), keyed by input URL.
-        self._prefetched: Dict[str, Dict[str, Any]] = {}
+        # State of stream_metadata(). `_planned` URLs have not been given to a
+        # process yet, `_awaited` ones have but their line has not arrived, and
+        # `_ahead` holds full metadata that arrived before it was asked for.
+        self._planned: List[str] = []
+        self._awaited: List[str] = []
+        self._ahead: Dict[str, Dict[str, Any]] = {}
+        self._stream: Optional[subprocess.Popen] = None
+        self._reader: Optional[threading.Thread] = None
 
     # ---------------------------------------------------------------- metadata
     def ytdlp_command(self, options: List[str], urls: List[str]) -> List[str]:
@@ -224,54 +291,132 @@ class YouTube:
         cmd = self.ytdlp_command(options, urls)
         self.log.debug("$ " + " ".join(cmd))
         self.requests += 1
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return run_ytdlp(cmd, timeout=timeout)
 
-    def prefetch_metadata(self, urls: List[str], chunk: int = 20) -> int:
-        """Read metadata for many videos with one yt-dlp process per chunk.
+    def stream_metadata(self, urls: List[str]) -> None:
+        """Let :meth:`metadata` read these videos through shared yt-dlp runs.
 
-        Each yt-dlp start costs about a second before it does any work, so a
-        playlist of 50 videos saves most of a minute. Only URLs with a
-        recognisable video ID that are not cached already are fetched;
-        anything that fails here is simply fetched again, one by one, by
-        :meth:`metadata`, which reports its error properly. Returns how many
-        videos were prefetched.
+        Each yt-dlp start costs about a second before it does any work, so one
+        process reads up to :data:`STREAM_CHUNK` videos. Its output is read
+        line by line while earlier videos are being processed, so the first
+        transcript does not wait for the whole playlist. Nothing is fetched
+        until :meth:`metadata` asks for a video that is not cached. ``urls``
+        must be in the order they will be asked for. A video that fails here
+        is fetched again on its own by :meth:`metadata`, which reports its
+        error properly. Call :meth:`close` when done.
         """
-        todo: Dict[str, str] = {}
+        planned: Dict[str, str] = {}
         for url in urls:
             vid = video_id(url)
-            if vid and self.cache.get_json("meta", url, ttl=META_TTL) is None:
-                todo.setdefault(vid, url)
-        found = 0
-        ids = list(todo)
-        for i in range(0, len(ids), chunk):
-            batch = [todo[v] for v in ids[i : i + chunk]]
+            if vid:
+                planned.setdefault(vid, url)
+        self._planned = list(planned.values())
+
+    def _start_stream(self, url: str) -> None:
+        """Start yt-dlp on ``url`` and the planned, uncached videos after it."""
+        self.close()
+        chunk = [url]
+        rest = self._planned[self._planned.index(url) + 1 :]
+        while rest and len(chunk) < STREAM_CHUNK:
+            following = rest.pop(0)
+            if self._cached_metadata(following) is None:
+                chunk.append(following)
+        self._planned, self._awaited = rest, chunk
+        cmd = self.ytdlp_command(
+            ["-j", "--skip-download", "--no-warnings", "--ignore-errors"], chunk
+        )
+        self.log.debug("$ " + " ".join(cmd))
+        # stderr is not needed (failed videos are retried one by one), and an
+        # unread pipe would block yt-dlp once it fills up. A session of its own
+        # lets _stop() reach everything yt-dlp starts; Ctrl-C and SIGTERM then
+        # only reach ytt, which calls close().
+        self._stream = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+
+    def _read_stream_line(self) -> str:
+        """The next output line, or "" when yt-dlp ended, died or got stuck.
+
+        Read in a thread, because whatever yt-dlp started may keep the pipe
+        open after yt-dlp itself is gone.
+        """
+        proc = self._stream
+        if proc is None or proc.stdout is None:
+            return ""
+        lines: List[str] = []
+        stdout = proc.stdout
+        self._reader = threading.Thread(target=lambda: lines.append(stdout.readline()), daemon=True)
+        self._reader.start()
+        self._reader.join(STREAM_LINE_TIMEOUT)
+        return lines[0] if lines else ""
+
+    def _streamed_metadata(self, url: str) -> Optional[Dict[str, Any]]:
+        """Read the stream up to ``url``; ``None`` if yt-dlp has nothing for it.
+
+        yt-dlp prints videos in the order given, so a later video's line means
+        that it skipped this one.
+        """
+        if url in self._planned:
+            self._start_stream(url)
+        found = None
+        while found is None and url in self._awaited:
+            line = self._read_stream_line()
+            if not line:
+                self.close()
+                break
             try:
-                proc = self._run(
-                    ["-j", "--skip-download", "--no-warnings", "--ignore-errors"],
-                    batch,
-                    timeout=120 + 30 * len(batch),
-                )
-            except subprocess.TimeoutExpired:
+                meta = json.loads(line)
+            except ValueError:
                 continue
-            for line in proc.stdout.splitlines():
-                try:
-                    meta = json.loads(line)
-                except ValueError:
-                    continue
-                url = todo.get(str(meta.get("id") or ""))
-                if url and isinstance(meta, dict):
-                    self._prefetched[url] = meta
-                    self.cache.set_json(trim_metadata(meta), "meta", url)
-                    found += 1
+            vid = str(meta.get("id") or "") if isinstance(meta, dict) else ""
+            position = next((i for i, u in enumerate(self._awaited) if video_id(u) == vid), None)
+            if position is None:
+                continue
+            self.requests += position + 1  # yt-dlp also tried the skipped ones
+            got = self._awaited[position]
+            wanted = self._awaited.index(url)
+            del self._awaited[: position + 1]
+            self.cache.set_json(trim_metadata(meta), "meta", got)
+            if got == url:
+                found = meta
+            elif position > wanted:
+                self._ahead[got] = meta
+        if not self._awaited:
+            self.close()
         return found
 
+    def close(self) -> None:
+        """Stop the streaming yt-dlp, if one is running. Safe to call twice."""
+        proc, self._stream = self._stream, None
+        self._awaited = []
+        if proc is None:
+            return
+        _stop(proc)
+        if self._reader is not None:
+            self._reader.join(1)
+            if self._reader.is_alive():
+                return  # closing the pipe would wait for the reader
+        if proc.stdout is not None:
+            proc.stdout.close()
+
+    def _cached_metadata(self, url: str) -> Optional[Dict[str, Any]]:
+        return self.cache.get_json("meta", url, ttl=META_TTL)
+
     def metadata(self, url: str) -> Dict[str, Any]:
-        if url in self._prefetched:
-            return self._prefetched.pop(url)
-        cached = self.cache.get_json("meta", url, ttl=META_TTL)
+        if url in self._ahead:
+            return self._ahead.pop(url)
+        cached = self._cached_metadata(url)
         if cached is not None:
             self.log.debug("metadata cache hit")
             return cached
+        streamed = self._streamed_metadata(url)
+        if streamed is not None:
+            return streamed
         proc = self._run(["-J", "--skip-download", "--no-warnings"], [url])
         if proc.returncode != 0:
             message = _clean_error(proc.stderr) or "yt-dlp failed to read %s" % url

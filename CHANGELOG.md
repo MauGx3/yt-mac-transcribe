@@ -45,6 +45,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A batch or playlist run where some videos fail now exits `3` instead of `0`.
   The macOS app accepts `3` for batch and playlist runs and keeps the
   transcripts that were written.
+- Batches and playlists write the first transcript after a few seconds instead
+  of reading every video's details first. Videos are spaced to about 45
+  requests a minute at most by default; `--delay` is the shortest pause, and a
+  video that takes extra requests is followed by a longer one.
+  Stopping `ytt`, also with Cancel in the macOS app, stops `yt-dlp` too.
 
 ### Fixed
 

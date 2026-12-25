@@ -135,7 +135,9 @@ YouTube limits how many requests one connection can make in a short time. `ytt`
 waits and retries once, then tells you it's being throttled.
 
 - Wait a few minutes and try again. The block usually lifts quickly.
-- Slow down batches: `--delay 5`.
+- Slow down batches: `--delay 5`. The pause between videos is never shorter
+  than this, and with the default of 1 second it is often a little longer:
+  up to about seven seconds after a video whose captions came back blank.
 - Use your browser's YouTube login: `--cookies-from-browser chrome` (or
   `firefox`, `safari`, `edge`, `brave`).
 - Re-running a video you've already done reuses its cached captions.

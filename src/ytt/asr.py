@@ -19,6 +19,7 @@ from .captions import parse_mlx_json, parse_whisper_json
 from .model import Transcript
 from .segments import Segment
 from .util import Log
+from .youtube import run_ytdlp
 
 DEFAULT_MODEL = "small.en"
 MODEL_HINTS = {
@@ -343,11 +344,7 @@ def transcribe_audio(
             with open(info_path, "w", encoding="utf-8") as fh:
                 json.dump(info, fh)
         log.info("  [asr] downloading audio…")
-        dl = subprocess.run(
-            audio_download_command(backends["yt-dlp"], url, tmpdir, cookies, info_path),
-            capture_output=True,
-            text=True,
-        )
+        dl = run_ytdlp(audio_download_command(backends["yt-dlp"], url, tmpdir, cookies, info_path))
         if dl.returncode != 0:
             raise ASRUnavailable("audio download failed: %s" % dl.stderr.strip()[-300:])
         if not os.path.exists(wav):

@@ -131,9 +131,9 @@ ytt "https://www.youtube.com/watch?v=aircAruvnKk&t=30s"
 | See what it's doing, step by step | `ytt URL -v --stats` |
 
 **About batch files.** A batch file is a plain text file with one YouTube link
-per line. Blank lines and lines that start with `#` are skipped. `ytt` waits one
-second between videos so YouTube doesn't block you. Change that with
-`--delay 3`.
+per line. Blank lines and lines that start with `#` are skipped. `ytt` waits a
+second or two between videos so YouTube doesn't block you, and a few seconds
+more after a video that needed several tries. To wait longer, use `--delay 3`.
 
 **About languages.** `-l` takes a list in order of preference. `ytt` picks
 creator-written captions in your first language if they exist, then YouTube's
@@ -368,7 +368,7 @@ Local transcription
       --list-models        list models and whether they're downloaded, then exit
 
 Being polite to YouTube
-      --delay SECS         pause between videos (default: 1.0)
+      --delay SECS         shortest pause between videos (default: 1.0)
       --retries N          retry a failed video (default: 1)
       --cookies-from-browser BROWSER
                            use your browser's YouTube login (chrome, firefox, safari…)
