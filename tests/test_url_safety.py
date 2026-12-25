@@ -64,7 +64,7 @@ class YtDlpArgvTests(unittest.TestCase):
             seen["cmd"] = cmd
             return mock.Mock(returncode=0, stdout="{}", stderr="")
 
-        with mock.patch("subprocess.run", side_effect=fake_run):
+        with mock.patch("ytt.youtube.run_ytdlp", side_effect=fake_run):
             self.yt.metadata("https://youtu.be/aircAruvnKk")
         self.assertEqual(seen["cmd"][-2], "--")
 
@@ -78,7 +78,7 @@ class YtDlpArgvTests(unittest.TestCase):
         backends = {"yt-dlp": "/y", "ffmpeg": "/f", "whisper.cpp": "/w", "mlx_whisper": None}
         with mock.patch.object(asr, "detect_backends", return_value=backends), mock.patch.object(
             asr, "resolve_model", return_value="/m.bin"
-        ), mock.patch("subprocess.run", side_effect=fake_run), self.assertRaises(
+        ), mock.patch.object(asr, "run_ytdlp", side_effect=fake_run), self.assertRaises(
             asr.ASRUnavailable
         ):
             asr.transcribe_audio("https://youtu.be/aircAruvnKk", "small.en", Log(quiet=True))
