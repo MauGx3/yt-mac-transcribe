@@ -46,6 +46,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The macOS app accepts `3` for batch and playlist runs and keeps the
   transcripts that were written.
 
+### Fixed
+
+- Malformed captions no longer stall parsing: many unclosed `<` in a VTT or SRT
+  cue, or one very long line followed by many short repeats of it, now take
+  linear time. Transcripts are unchanged.
+
 ## [0.1.0] - 2026-11-03
 
 First packaged release: the `ytt` command-line transcriber and a native macOS app.

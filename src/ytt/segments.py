@@ -88,13 +88,13 @@ def _dedupe(segments: List[Segment]) -> List[Segment]:
       2. current line is the previous line plus new words -> keep the longer one
     """
     out: List[Segment] = []
+    pkey = ""  # key of out[-1], kept so a long line is not re-normalised per cue
     for seg in segments:
         key = _norm_key(seg.text)
         if not key:
             continue
         if out:
             prev = out[-1]
-            pkey = _norm_key(prev.text)
             if key == pkey:
                 # Keep whichever carries more timing information.
                 if seg.duration_ms > prev.duration_ms:
@@ -102,10 +102,12 @@ def _dedupe(segments: List[Segment]) -> List[Segment]:
                 continue
             if len(key) > len(pkey) and key.startswith(pkey):
                 out[-1] = seg  # grown window: replace with the fuller line
+                pkey = key
                 continue
             if len(pkey) > len(key) and pkey.startswith(key):
                 continue  # stale shorter repeat
         out.append(seg)
+        pkey = key
     return out
 
 
