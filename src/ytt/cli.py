@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import sys
 import time
 from typing import List, Optional, Tuple
@@ -111,6 +113,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--playlist", action="store_true", help="expand playlist URLs into individual videos"
+    )
+    p.add_argument(
+        "--list-playlist",
+        action="store_true",
+        help="print each playlist video as 'URL<TAB>title', one per line, and exit "
+        "(nothing is transcribed)",
+    )
+    p.add_argument(
+        "--name-with-id",
+        action="store_true",
+        help="name output 'Title [VIDEO_ID].ext' even for a single video, "
+        "as batch and playlist runs do",
     )
     p.add_argument("-q", "--quiet", action="store_true", help="suppress progress output")
     p.add_argument("-v", "--verbose", action="store_true", help="show debug detail")
@@ -565,7 +579,50 @@ def rewrite_from_file(args, log: Log) -> int:
     return 0
 
 
+def _on_sigterm(signum, frame):  # pragma: no cover - exercised by the app
+    # Unwind normally so `finally` blocks delete temp audio, and subprocess
+    # calls kill the child they are waiting on.
+    raise SystemExit(128 + signum)
+
+
+def install_signal_handling(environ=os.environ) -> None:
+    """Make ``ytt`` safe to cancel.
+
+    SIGTERM unwinds like Ctrl-C instead of exiting at once. When the macOS
+    app sets ``YTT_PROCESS_GROUP=1``, ytt also leads its own process group,
+    so cancelling signals yt-dlp, ffmpeg and Whisper along with it. (Only
+    then: in a terminal, a new group would stop Ctrl-C reaching ytt.)
+    """
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    if environ.get("YTT_PROCESS_GROUP") == "1":
+        with contextlib.suppress(OSError):
+            os.setpgid(0, 0)
+
+
+def list_playlists(urls: List[str], yt_probe, log: Log) -> int:
+    """Print ``URL<TAB>title`` for every video of every playlist in ``urls``.
+
+    The macOS app uses this to turn a playlist into one queue item per video
+    before anything is transcribed. Exits 1 when no playlist could be read.
+    """
+    found = 0
+    for url in urls:
+        try:
+            entries = yt_probe.playlist_entries(url)
+        except Exception as exc:
+            log.error("could not read playlist %s: %s" % (url, exc))
+            continue
+        for vid, title in entries:
+            # Tabs and newlines in a title would break the one-line format.
+            clean = " ".join(title.split())
+            print("https://www.youtube.com/watch?v=%s\t%s" % (vid, clean))
+            found += 1
+    return 0 if found else 1
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    if argv is None:
+        install_signal_handling()
     raw = sys.argv[1:] if argv is None else list(argv)
     if raw and raw[0] == "demo":
         from . import demo
@@ -638,6 +695,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             log.error("skipping %s" % exc)
             failed.append(url)
 
+    if args.list_playlist:
+        return list_playlists(valid, yt_probe, log)
+
     expanded: List[str] = []
     for url in valid:
         if args.playlist or ("list=" in url and "watch?v=" not in url):
@@ -672,7 +732,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         succeeded = False
         for attempt in range(attempts):
             try:
-                transcript, paths = process_one(url, args, log, multi, cache, yt_probe)
+                transcript, paths = process_one(
+                    url, args, log, multi or args.name_with_id, cache, yt_probe
+                )
                 # --list-tracks returns no transcript but is still a success.
                 succeeded = transcript is not None or args.list_tracks
                 break

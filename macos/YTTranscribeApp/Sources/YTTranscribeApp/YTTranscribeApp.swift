@@ -10,7 +10,8 @@ struct YTTranscribeApp: App {
         // Ship helper updates with app updates.
         EnhancementSetup.standard.refreshRunner()
         _library = State(initialValue: library)
-        _model = State(initialValue: TranscriptionViewModel(settings: .defaults, library: library))
+        _model = State(initialValue: TranscriptionViewModel(
+            settings: .defaults, library: library, queueFileURL: TranscriptionQueue.standardFileURL()))
     }
 
     var body: some Scene {

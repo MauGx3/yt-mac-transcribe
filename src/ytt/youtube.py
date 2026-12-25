@@ -168,6 +168,19 @@ def _is_rate_limited(stderr: str) -> bool:
     return "HTTP Error 429" in (stderr or "") or "Too Many Requests" in (stderr or "")
 
 
+def parse_playlist_entries(text: str) -> List[Tuple[str, str]]:
+    """Parse ``id<TAB>title`` lines printed by yt-dlp's flat playlist listing."""
+    entries: List[Tuple[str, str]] = []
+    for line in text.splitlines():
+        vid, _, title = line.strip().partition("\t")
+        vid = vid.strip()
+        if not vid:
+            continue
+        title = title.strip()
+        entries.append((vid, "" if title in ("", "NA") else title))
+    return entries
+
+
 class YouTube:
     def __init__(
         self,
@@ -277,6 +290,27 @@ class YouTube:
         if proc.returncode != 0:
             raise VideoError(_clean_error(proc.stderr) or "yt-dlp failed to read playlist")
         return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def playlist_entries(self, url: str) -> List[Tuple[str, str]]:
+        """``(video_id, title)`` for every video in a playlist, in order.
+
+        Uses yt-dlp's flat listing, so nothing is fetched per video. Private
+        or deleted entries keep yt-dlp's placeholder title (for example
+        ``[Private video]``); they fail later, one by one, when transcribed.
+        """
+        proc = self._run(
+            [
+                "--flat-playlist",
+                "--skip-download",
+                "--print",
+                "%(id)s\t%(title)s",
+                "--no-warnings",
+            ],
+            [url],
+        )
+        if proc.returncode != 0:
+            raise VideoError(_clean_error(proc.stderr) or "yt-dlp failed to read playlist")
+        return parse_playlist_entries(proc.stdout)
 
     # ------------------------------------------------------------------ tracks
     def tracks(self, meta: Dict[str, Any]) -> List[Track]:

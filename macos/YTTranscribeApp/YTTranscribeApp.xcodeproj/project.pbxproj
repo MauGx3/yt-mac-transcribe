@@ -30,6 +30,9 @@
 		A10000000000000000000077 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000076 /* AppIcon.icon */; };
 		A10000000000000000000079 /* EnhancementSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000078 /* EnhancementSetup.swift */; };
 		A1000000000000000000007B /* EnhancementSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007A /* EnhancementSetupTests.swift */; };
+		A1000000000000000000007D /* TranscriptionQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007C /* TranscriptionQueue.swift */; };
+		A1000000000000000000007F /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007E /* QueueView.swift */; };
+		A10000000000000000000081 /* TranscriptionQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* TranscriptionQueueTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -68,6 +71,9 @@
 		A10000000000000000000076 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A10000000000000000000078 /* EnhancementSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnhancementSetup.swift; sourceTree = "<group>"; };
 		A1000000000000000000007A /* EnhancementSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnhancementSetupTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000007C /* TranscriptionQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionQueue.swift; sourceTree = "<group>"; };
+		A1000000000000000000007E /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueView.swift; sourceTree = "<group>"; };
+		A10000000000000000000080 /* TranscriptionQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionQueueTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -118,6 +124,8 @@
 				A10000000000000000000072 /* AppShell.swift */,
 				A10000000000000000000074 /* SettingsView.swift */,
 				A10000000000000000000078 /* EnhancementSetup.swift */,
+				A1000000000000000000007C /* TranscriptionQueue.swift */,
+				A1000000000000000000007E /* QueueView.swift */,
 				A10000000000000000000029 /* Library.swift */,
 				A1000000000000000000002A /* LibraryView.swift */,
 				A1000000000000000000005C /* ReviewDocument.swift */,
@@ -134,6 +142,7 @@
 			children = (
 				A10000000000000000000026 /* AppSettingsTests.swift */,
 				A1000000000000000000007A /* EnhancementSetupTests.swift */,
+				A10000000000000000000080 /* TranscriptionQueueTests.swift */,
 				A1000000000000000000002E /* BenchmarkTests.swift */,
 				A1000000000000000000002B /* LibraryTests.swift */,
 				A1000000000000000000005E /* ReviewDocumentTests.swift */,
@@ -267,6 +276,8 @@
 				A10000000000000000000073 /* AppShell.swift in Sources */,
 				A10000000000000000000075 /* SettingsView.swift in Sources */,
 				A10000000000000000000079 /* EnhancementSetup.swift in Sources */,
+				A1000000000000000000007D /* TranscriptionQueue.swift in Sources */,
+				A1000000000000000000007F /* QueueView.swift in Sources */,
 				A10000000000000000000039 /* Library.swift in Sources */,
 				A1000000000000000000003A /* LibraryView.swift in Sources */,
 				A1000000000000000000004C /* ReviewDocument.swift in Sources */,
@@ -283,6 +294,7 @@
 			files = (
 				A10000000000000000000036 /* AppSettingsTests.swift in Sources */,
 				A1000000000000000000007B /* EnhancementSetupTests.swift in Sources */,
+				A10000000000000000000081 /* TranscriptionQueueTests.swift in Sources */,
 				A1000000000000000000003E /* BenchmarkTests.swift in Sources */,
 				A1000000000000000000003B /* LibraryTests.swift in Sources */,
 				A1000000000000000000004E /* ReviewDocumentTests.swift in Sources */,
