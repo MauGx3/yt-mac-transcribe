@@ -382,7 +382,10 @@ def run_llm_benchmark(
         log.info("  %s…" % row["model"])
         t0 = time.perf_counter()
         try:
-            out = rewrite_transcript(noisy, [*runner, "--model", row["model"]], timeout)
+            # no_cache: a reply saved by an earlier demo would fake the speed.
+            out = rewrite_transcript(
+                noisy, [*runner, "--model", row["model"]], timeout, no_cache=True
+            )
         except subprocess.TimeoutExpired:
             row.update(status="failed", reason="timed out after %d s" % timeout)
             continue

@@ -172,6 +172,8 @@ When a payload format is added:
 
 The default cache root is `~/.cache/yt-transcribe`. Metadata and caption payloads are stored separately. Caption payloads use a seven-day TTL by default (`--cache-ttl`); metadata expires after one hour (`META_TTL`) because signed caption URLs inside it go stale.
 
+`tools/rewrite_with_local_model.py` saves finished chunks in the same folder (`rewrite-*.json`). It runs without the `ytt` package, so it repeats the location rules of `cache.cache_dir()`: change both together. Bump its `CACHE_FORMAT` when parsing or scoring changes.
+
 Use these commands while debugging cache behavior:
 
 ```bash

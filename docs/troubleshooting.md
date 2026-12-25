@@ -190,7 +190,8 @@ The original transcript is always saved first, so you don't lose it. Common
 causes:
 
 - **Timeout:** long videos can take more than the default five minutes. Add
-  `--rewrite-timeout 1800`, placed *before* `--rewrite-command`.
+  `--rewrite-timeout 1800`, placed *before* `--rewrite-command`. The bundled
+  runner continues from the parts it had finished.
 - **Options in the wrong place:** everything after `--rewrite-command` is sent
   to the model runner. Put `-f`, `-o` and other `ytt` options before it.
 - **`No module named 'mlx_lm'`:** the bundled runner needs MLX-LM installed

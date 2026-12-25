@@ -284,7 +284,9 @@ without **AI unsure** labels.
   passed. Use the same path in the command as in
   [the setup](#set-up-the-ai-model-once), for example `~/.venvs/ytt-ai/bin/python`.
 - **"local rewrite failed: … timed out":** add `--rewrite-timeout 1800` before
-  `--rewrite-command`, or try a smaller model.
+  `--rewrite-command`, or try a smaller model. Run the same command again to
+  continue: the helper keeps the parts it finished for about a week.
+  ([What is saved, and how to delete it](local-rewriting.md#saved-chunks-and-privacy))
 - **A rewrite fails because of the number of segments:** the model returned more
   or fewer lines than it was given. The helper already retries. Add
   `--keep-original-on-failure` after the helper's path to keep the original text

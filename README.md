@@ -376,7 +376,7 @@ Being polite to YouTube
 Cache
       --no-cache           ignore the saved cache for this run
       --cache-ttl SECS     how long cached captions are kept (default: 604800, one week)
-      --clear-cache        delete the cache and exit
+      --clear-cache        delete the cache, saved AI text included, and exit
 
 Cleanup with a local model (see docs/ai-features.md)
       --rewrite-timeout SECS
@@ -437,7 +437,9 @@ step-by-step fixes.
 Captions are cached in `~/.cache/yt-transcribe` for a week, and video details
 for an hour, so running the same video again is quick and puts less load on
 YouTube. The cache folder is private to your user account, keeps only the few
-video details `ytt` needs, and deletes expired entries about once a day.
+video details `ytt` needs, and deletes expired entries about once a day. The
+local cleanup saves its finished parts there too, so a cleanup that was stopped
+continues instead of starting over.
 
 **How fast is it?** With captions, a transcript usually takes a few seconds, and
 most of that is `yt-dlp` reading the video page. Local transcription takes
@@ -452,6 +454,10 @@ estimates.
   captions.
 - Local transcription and local cleanup run entirely on your Mac. The only
   network use is downloading a model from Hugging Face the first time.
+- Captions, local transcriptions and the text the AI cleaned up stay in
+  `~/.cache/yt-transcribe` on your Mac for about a week, or longer if you set a
+  longer `--cache-ttl`, even if you delete the transcript files.
+  `ytt --clear-cache` deletes them. `--no-cache` doesn't save any for that run.
 - Nothing is sent anywhere else. `ytt` has no accounts, analytics or telemetry.
 - `--cookies-from-browser` lets `yt-dlp` read your browser's YouTube cookies on
   your Mac. They're used only to talk to YouTube.

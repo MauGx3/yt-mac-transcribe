@@ -22,16 +22,24 @@ When the model can score its output, each changed word whose lowest token
 probability is under --unsure-below is reported in an optional ``uncertain``
 list on its segment (protocol v2), which ytt turns into "AI unsure" marks.
 
+Finished chunks are saved in ytt's cache folder for a week, so a rewrite that
+was stopped (timeout, cancel, crash) continues where it left off. --no-cache
+turns that off; ``ytt --clear-cache`` deletes the saved text.
+
 Diagnostics go to stderr. stdout carries only the response JSON.
 """
 
 import argparse
+import contextlib
 import difflib
+import hashlib
 import json
 import math
 import os
 import re
 import sys
+import tempfile
+import time
 
 DEFAULT_MODEL = "mlx-community/Qwen2.5-3B-Instruct-4bit"
 
@@ -57,6 +65,11 @@ DEFAULT_CHUNK_SIZE = 40
 DEFAULT_CONTEXT = 3
 DEFAULT_RETRIES = 1
 DEFAULT_UNSURE_BELOW = 0.5
+
+# Saved chunks. Bump CACHE_FORMAT when parsing, scoring or the stored shape changes.
+CACHE_FORMAT = 1
+CACHE_TTL = 7 * 24 * 3600  # one week, like ytt's captions
+NO_CACHE_ENV = "YTT_NO_CACHE"  # set by ytt --no-cache
 
 SYSTEM_PROMPT = (
     "You clean up speech transcripts. You fix misheard words, homophones, "
@@ -138,9 +151,126 @@ def parse_response(text, expected):
             items.append(item.strip())
         else:
             if len(items) == expected:
+                try:
+                    "".join(items).encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    # Half of an escaped emoji, such as "\ud83d".
+                    raise RewriteError("model returned text that is not valid Unicode") from exc
                 return items
             raise RewriteError("model returned %d segments; expected %d" % (len(items), expected))
     raise RewriteError("model output did not contain a JSON array of strings")
+
+
+def cache_dir():
+    """ytt's cache folder, or None if it cannot be used.
+
+    Same location rules as ``ytt.cache.cache_dir``, repeated because this file
+    must run without the ytt package. There is no temp-folder fallback: text
+    left there would be out of reach of ``ytt --clear-cache``.
+    """
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    path = os.path.join(base, "yt-transcribe")
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+        fd, probe = tempfile.mkstemp(dir=path, prefix=".write-test-")
+        os.close(fd)
+        os.remove(probe)
+    except OSError:
+        return None
+    return path
+
+
+def model_identity(name):
+    """What tells one set of model weights from another, or None if unknown.
+
+    A local folder is known by its files' sizes and mtimes, a Hugging Face
+    repo by the commit its ``main`` points to. Call this after loading: the
+    load is what may download a newer commit.
+    """
+    try:
+        if os.path.exists(name):
+            files = []
+            for folder, dirs, names in os.walk(name):
+                dirs.sort()
+                for entry in sorted(names):
+                    path = os.path.join(folder, entry)
+                    info = os.stat(path)
+                    files.append([os.path.relpath(path, name), info.st_size, info.st_mtime_ns])
+            return [os.path.realpath(name), files] if files else None
+        if os.environ.get("MLXLM_USE_MODELSCOPE", "").lower() == "true":
+            return None
+        hub = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+        if not hub:
+            base = os.environ.get("XDG_CACHE_HOME") or os.path.join("~", ".cache")
+            home = os.environ.get("HF_HOME") or os.path.join(base, "huggingface")
+            hub = os.path.join(home, "hub")
+        repo = os.path.join(
+            os.path.expandvars(os.path.expanduser(hub)), "models--" + name.replace("/", "--")
+        )
+        with open(os.path.join(repo, "refs", "main"), encoding="utf-8") as fh:
+            revision = fh.read().strip()
+        if revision and os.path.isdir(os.path.join(repo, "snapshots", revision)):
+            return [name, revision]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def valid_items(items, expected):
+    """True if ``items`` has the shape :func:`chunk_items` returns."""
+    return (
+        isinstance(items, list)
+        and len(items) == expected
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("text"), str)
+            and isinstance(item.get("uncertain", []), list)
+            for item in items
+        )
+    )
+
+
+class ChunkCache:
+    """Finished chunks on disk, one flat file each. Never raises on I/O errors."""
+
+    def __init__(self, root, *base):
+        self.root = root
+        self.base = [CACHE_FORMAT, *base]
+        self._warned = False
+
+    def _path(self, parts):
+        key = json.dumps([*self.base, *parts]).encode("ascii")
+        return os.path.join(self.root, "rewrite-%s.json" % hashlib.sha256(key).hexdigest())
+
+    def get(self, expected, *parts):
+        """The saved items, or None if missing, expired or damaged."""
+        path = self._path(parts)
+        try:
+            if time.time() - os.path.getmtime(path) > CACHE_TTL:
+                return None
+            with open(path, encoding="utf-8") as fh:
+                items = json.load(fh)
+        except (OSError, ValueError, RecursionError):
+            return None
+        return items if valid_items(items, expected) else None
+
+    def put(self, items, *parts):
+        tmp = ""
+        try:
+            # mkstemp: a unique 0600 file, so no other run or user can touch it.
+            fd, tmp = tempfile.mkstemp(dir=self.root, prefix=".tmp-")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(items, fh)
+            os.replace(tmp, self._path(parts))
+        except OSError as exc:
+            if tmp:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+            if not self._warned:
+                self._warned = True
+                log("could not save finished chunks: %s" % exc)
 
 
 class ScoredText(str):
@@ -215,6 +345,7 @@ class MLXModel:
 
     def __init__(self, name, max_tokens=None):
         try:
+            import mlx_lm
             from mlx_lm import load, stream_generate
         except ImportError as exc:
             raise SystemExit(
@@ -225,6 +356,8 @@ class MLXModel:
         self._stream_generate = stream_generate
         self._model, self._tokenizer = load(name)
         self._max_tokens = max_tokens
+        weights = model_identity(name)
+        self.identity = weights and [weights, getattr(mlx_lm, "__version__", None)]
 
     def complete(self, system, user, budget):
         messages = [
@@ -279,8 +412,12 @@ def rewrite(
     retries=DEFAULT_RETRIES,
     keep_original_on_failure=False,
     unsure_below=DEFAULT_UNSURE_BELOW,
+    cache=None,
 ):
-    """Return the response payload for a ytt rewrite request."""
+    """Return the response payload for a ytt rewrite request.
+
+    ``cache`` is an optional :class:`ChunkCache` that keeps finished chunks.
+    """
     segments = request.get("segments")
     if not isinstance(segments, list):
         raise RewriteError("request has no segments array")
@@ -289,12 +426,22 @@ def rewrite(
     for n, (start, end) in enumerate(ranges, 1):
         lines = [s["text"] for s in segments[start:end]]
         prompt = build_prompt(request, segments, start, end, context)
+        budget = token_budget(lines)
+        key = (SYSTEM_PROMPT, prompt, budget, unsure_below)
+        saved = cache.get(len(lines), *key) if cache else None
+        if saved is not None:
+            out.extend(saved)
+            log("chunk %d/%d already done in an earlier run" % (n, len(ranges)))
+            continue
         last_error = None
         for attempt in range(retries + 1):
             try:
-                raw = model.complete(SYSTEM_PROMPT, prompt, token_budget(lines))
+                raw = model.complete(SYSTEM_PROMPT, prompt, budget)
                 items = parse_response(raw, len(lines))
-                out.extend(chunk_items(raw, lines, items, unsure_below))
+                items = chunk_items(raw, lines, items, unsure_below)
+                if cache:
+                    cache.put(items, *key)
+                out.extend(items)
                 last_error = None
                 break
             except RewriteError as exc:
@@ -356,7 +503,27 @@ def parse_args(argv):
         action="store_true",
         help="keep a chunk's original text instead of failing the whole rewrite",
     )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="neither reuse nor save finished chunks (ytt --no-cache does the same)",
+    )
     return parser.parse_args(argv)
+
+
+def open_cache(args, model):
+    """The chunk cache for this run, or None when it is off or unsafe to use."""
+    if args.no_cache or os.environ.get(NO_CACHE_ENV, "0") not in ("", "0"):
+        return None
+    identity = getattr(model, "identity", None)
+    if identity is None:
+        log("cannot tell which model version this is; finished chunks are not saved")
+        return None
+    root = cache_dir()
+    if root is None:
+        log("cache folder is not writable; finished chunks are not saved")
+        return None
+    return ChunkCache(root, identity, args.max_tokens)
 
 
 def main(argv=None, model_factory=MLXModel):
@@ -383,6 +550,7 @@ def main(argv=None, model_factory=MLXModel):
             retries=max(0, args.retries),
             keep_original_on_failure=args.keep_original_on_failure,
             unsure_below=args.unsure_below,
+            cache=open_cache(args, model),
         )
     except RewriteError as exc:
         log("rewrite failed: %s" % exc)

@@ -134,13 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="retry a failed video this many times (default: %(default)s)",
     )
     p.add_argument("--stats", action="store_true", help="print a timing summary")
-    p.add_argument(
-        "--no-cache", action="store_true", help="bypass the on-disk caption/metadata cache"
-    )
+    p.add_argument("--no-cache", action="store_true", help="bypass the on-disk cache")
     p.add_argument(
         "--clear-cache",
         action="store_true",
-        help="delete cached caption and metadata payloads, then exit",
+        help="delete everything cached (captions, metadata, local AI results), then exit",
     )
     p.add_argument(
         "--cache-ttl",
@@ -341,7 +339,10 @@ def write_outputs(
     t0 = Timer()
     try:
         rewritten = rewrite_transcript(
-            transcript, args.rewrite_command, timeout=rewrite_timeout(args, transcript)
+            transcript,
+            args.rewrite_command,
+            timeout=rewrite_timeout(args, transcript),
+            no_cache=args.no_cache,
         )
     except Exception as exc:
         raise RewriteFailed("local rewrite failed: %s" % exc, written) from exc
