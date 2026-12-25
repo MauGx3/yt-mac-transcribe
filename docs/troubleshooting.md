@@ -200,8 +200,9 @@ causes:
   [AI setup](ai-features.md#set-up-the-ai-model-once) and pass
   `~/.venvs/ytt-ai/bin/python`.
 - **Wrong number of segments:** the model returned more or fewer lines than it
-  was given. The bundled runner retries. Add `--keep-original-on-failure` after
-  the runner's path to keep the original text for chunks that still fail.
+  was given. The bundled runner tries again with smaller parts. Add
+  `--keep-original-on-failure` after the runner's path to keep the original text
+  for the lines that still fail.
 
 See the [AI features guide](ai-features.md#problems) for more, and
 [local-rewriting.md](local-rewriting.md#failure-behavior) for the technical

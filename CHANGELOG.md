@@ -37,6 +37,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was stopped continues where it left off. The cleaned-up text stays in the
   cache folder for about a week; `ytt --clear-cache` deletes it, and
   `--no-cache` (on `ytt` or the runner) turns saving off.
+- `tools/rewrite_with_local_model.py` splits a chunk in half, down to single
+  lines, when the reply has the wrong number of lines, instead of repeating the
+  same prompt and discarding the whole rewrite. At most 100 extra model calls per
+  run. `--keep-original-on-failure` now keeps only the lines that still fail.
 
 ### Changed
 

@@ -14,9 +14,10 @@ Usage:
 The transcript is rewritten in chunks so that long videos fit in the model's
 context. Each chunk also sees a few segments before and after it, as read-only
 context. If the model returns a chunk with the wrong number of segments, the
-chunk is retried; if it still fails, the runner exits non-zero so ytt keeps
-only the original transcript (or, with --keep-original-on-failure, that chunk
-keeps its original wording).
+chunk is split in half, down to single lines, with at most MAX_EXTRA_CALLS
+extra model calls per run. If a line still fails, the runner exits non-zero so
+ytt keeps only the original transcript (or, with --keep-original-on-failure,
+that line keeps its original wording).
 
 When the model can score its output, each changed word whose lowest token
 probability is under --unsure-below is reported in an optional ``uncertain``
@@ -64,6 +65,9 @@ def saved_model():
 DEFAULT_CHUNK_SIZE = 40
 DEFAULT_CONTEXT = 3
 DEFAULT_RETRIES = 1
+# Splits and retries per run. A 40-line chunk with one bad line needs about 11;
+# one split all the way down needs 78. A model that cannot batch stops here.
+MAX_EXTRA_CALLS = 100
 DEFAULT_UNSURE_BELOW = 0.5
 
 # Saved chunks. Bump CACHE_FORMAT when parsing, scoring or the stored shape changes.
@@ -421,39 +425,63 @@ def rewrite(
     segments = request.get("segments")
     if not isinstance(segments, list):
         raise RewriteError("request has no segments array")
-    out = []
-    ranges = chunk_ranges(len(segments), chunk_size)
-    for n, (start, end) in enumerate(ranges, 1):
+    extra_calls = MAX_EXTRA_CALLS
+
+    def solve(start, end, extra):
+        """(items, complete) for segments[start:end], halved while the reply is
+        invalid. ``extra`` marks calls that count against MAX_EXTRA_CALLS."""
+        nonlocal extra_calls
         lines = [s["text"] for s in segments[start:end]]
         prompt = build_prompt(request, segments, start, end, context)
         budget = token_budget(lines)
         key = (SYSTEM_PROMPT, prompt, budget, unsure_below)
         saved = cache.get(len(lines), *key) if cache else None
         if saved is not None:
-            out.extend(saved)
-            log("chunk %d/%d already done in an earlier run" % (n, len(ranges)))
-            continue
-        last_error = None
-        for attempt in range(retries + 1):
+            return saved, True
+        where = "lines %d-%d" % (start + 1, end)
+        error = None
+        # The same prompt tends to give the same reply, so only a single line,
+        # which cannot be split, is asked again.
+        for _ in range(1 if len(lines) > 1 else retries + 1):
+            if extra:
+                if not extra_calls:
+                    break
+                extra_calls -= 1
+            extra = True
             try:
                 raw = model.complete(SYSTEM_PROMPT, prompt, budget)
                 items = parse_response(raw, len(lines))
-                items = chunk_items(raw, lines, items, unsure_below)
-                if cache:
-                    cache.put(items, *key)
-                out.extend(items)
-                last_error = None
-                break
             except RewriteError as exc:
-                last_error = exc
-                log("chunk %d/%d attempt %d failed: %s" % (n, len(ranges), attempt + 1, exc))
-        if last_error is not None:
-            if not keep_original_on_failure:
-                raise last_error
-            log("chunk %d/%d keeps its original text" % (n, len(ranges)))
-            out.extend({"text": line} for line in lines)
-        else:
-            log("chunk %d/%d done" % (n, len(ranges)))
+                error = exc
+                log("%s failed: %s" % (where, exc))
+                continue
+            items = chunk_items(raw, lines, items, unsure_below)
+            if cache:
+                cache.put(items, *key)
+            return items, True
+        if len(lines) > 1 and extra_calls:
+            middle = (start + end) // 2
+            left, left_complete = solve(start, middle, True)
+            right, right_complete = solve(middle, end, True)
+            items, complete = left + right, left_complete and right_complete
+            if cache and complete:
+                cache.put(items, *key)
+            return items, complete
+        if not extra_calls:
+            error = RewriteError(
+                "%s: %s (limit of %d extra model calls reached)"
+                % (where, error or "not tried", MAX_EXTRA_CALLS)
+            )
+        if not keep_original_on_failure:
+            raise error
+        log("%s: original text kept" % where)
+        return [{"text": line} for line in lines], False
+
+    out = []
+    ranges = chunk_ranges(len(segments), chunk_size)
+    for n, (start, end) in enumerate(ranges, 1):
+        out.extend(solve(start, end, False)[0])
+        log("chunk %d/%d done" % (n, len(ranges)))
     return {"segments": out}
 
 
@@ -483,7 +511,7 @@ def parse_args(argv):
         "--retries",
         type=int,
         default=DEFAULT_RETRIES,
-        help="extra attempts for a chunk with an invalid reply (default: %(default)s)",
+        help="extra attempts for a line that still fails on its own (default: %(default)s)",
     )
     parser.add_argument(
         "--max-tokens",
@@ -501,7 +529,7 @@ def parse_args(argv):
     parser.add_argument(
         "--keep-original-on-failure",
         action="store_true",
-        help="keep a chunk's original text instead of failing the whole rewrite",
+        help="keep the original text of lines that still fail instead of failing the whole rewrite",
     )
     parser.add_argument(
         "--no-cache",

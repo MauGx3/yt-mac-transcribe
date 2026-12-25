@@ -146,7 +146,7 @@ ytt URL -f txt srt --rewrite-command \
   python3 tools/rewrite_with_local_model.py --model mlx-community/Qwen2.5-7B-Instruct-4bit
 ```
 
-Options: `--model` (default `mlx-community/Qwen2.5-3B-Instruct-4bit`), `--chunk-size`, `--context`, `--retries`, `--max-tokens`, `--unsure-below`, `--no-cache`, and `--keep-original-on-failure`. The first run downloads the model from Hugging Face. The transcript is sent in chunks with a few neighboring segments as read-only context, and a chunk whose reply has the wrong segment count is retried. If it still fails, the runner exits non-zero (or keeps that chunk's original text with `--keep-original-on-failure`). Remember to put `--rewrite-timeout` before `--rewrite-command` for long videos.
+Options: `--model` (default `mlx-community/Qwen2.5-3B-Instruct-4bit`), `--chunk-size`, `--context`, `--retries`, `--max-tokens`, `--unsure-below`, `--no-cache`, and `--keep-original-on-failure`. The first run downloads the model from Hugging Face. The transcript is sent in chunks with a few neighboring segments as read-only context, and a chunk whose reply has the wrong segment count is split in half, down to single lines. A single line that still fails is asked again (`--retries`, default 1). If that fails too, the runner exits non-zero, or, with `--keep-original-on-failure`, keeps the original text of only the lines that still fail. Splits and retries together make at most 100 extra model calls per run. After that, a chunk or part that fails is not split further: the runner exits non-zero, or keeps the original text of that part. Remember to put `--rewrite-timeout` before `--rewrite-command` for long videos.
 
 ### Saved chunks and privacy
 

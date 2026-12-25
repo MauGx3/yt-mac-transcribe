@@ -95,6 +95,64 @@ class TestRewrite(unittest.TestCase):
         self.assertEqual(out["segments"], [{"text": "a"}])
 
 
+class PickyModel:
+    """Merges two lines whenever ``bad(lines)`` is true."""
+
+    def __init__(self, bad):
+        self.bad = bad
+        self.sizes = []
+
+    def complete(self, system, user, budget):
+        lines = json.loads(user.split("items):\n", 1)[1].split("\n\nReturn", 1)[0])
+        self.sizes.append(len(lines))
+        out = [line.upper() for line in lines]
+        return json.dumps(out[1:] if self.bad(lines) else out)
+
+
+class TestSplit(unittest.TestCase):
+    TEXTS = tuple("line %d" % i for i in range(80))
+
+    def rewrite(self, bad, **options):
+        model = PickyModel(bad)
+        with mock.patch("sys.stderr", io.StringIO()):
+            try:
+                out = runner.rewrite(make_request(self.TEXTS), model, **options)
+            except runner.RewriteError as exc:
+                return model, str(exc)
+        return model, [s["text"] for s in out["segments"]]
+
+    def test_bad_chunk_is_split_and_the_rest_untouched(self):
+        model, out = self.rewrite(lambda lines: len(lines) > 1 and "line 50" in lines)
+        self.assertEqual(out, [t.upper() for t in self.TEXTS])
+        self.assertEqual(model.sizes[:4], [40, 40, 20, 10])
+        self.assertLessEqual(len(model.sizes), 2 + 11)
+
+    def test_line_that_fails_alone_ends_the_run_or_keeps_only_itself(self):
+        def bad(lines):
+            return "line 50" in lines
+
+        _, error = self.rewrite(bad)
+        self.assertIn("returned 0 segments; expected 1", error)
+        model, out = self.rewrite(bad, keep_original_on_failure=True)
+        want = [t.upper() for t in self.TEXTS]
+        want[50] = "line 50"
+        self.assertEqual(out, want)
+        self.assertEqual(model.sizes.count(1), 2 + 1)  # tried twice, plus its neighbor
+
+    def test_extra_calls_are_capped(self):
+        def bad(lines):
+            return len(lines) > 1
+
+        model, error = self.rewrite(bad)
+        self.assertIn("limit of 100 extra model calls", error)
+        self.assertEqual(len(model.sizes), 2 + 100)
+        model, out = self.rewrite(bad, keep_original_on_failure=True)
+        self.assertEqual(len(model.sizes), 2 + 100)
+        self.assertEqual(out[:40], [t.upper() for t in self.TEXTS[:40]])
+        self.assertEqual([t.lower() for t in out], list(self.TEXTS))
+        self.assertEqual(out[-1], "line 79")
+
+
 def scored(text, low_word=None, low=0.2):
     """ScoredText where every char has p=0.99, except those of ``low_word``."""
     probs = [0.99] * len(text)
@@ -249,6 +307,22 @@ class TestSavedChunks(unittest.TestCase):
         open(blocker, "w").close()
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": blocker}):
             self.assertEqual(self.run_main(SavedModel()), (5, out))
+
+    def test_split_chunk_is_saved_only_when_every_line_worked(self):
+        for bad_alone, calls_again in ((False, 0), (True, 3)):
+            request = make_request(["a", "bad %s" % bad_alone])
+
+            def bad(lines, alone=bad_alone):
+                return "bad" in lines[-1] and (alone or len(lines) > 1)
+
+            counts = []
+            for _ in range(2):
+                model = PickyModel(bad)
+                model.identity, model.calls = "rev1", 0
+                _, out = self.run_main(model, "--keep-original-on-failure", request=request)
+                counts.append(len(model.sizes))
+            self.assertEqual(counts[1], calls_again)
+            self.assertEqual(json.loads(out)["segments"][0]["text"], "A")
 
     def test_files_are_private_and_reached_by_ytt_cache(self):
         self.run_main(SavedModel())
