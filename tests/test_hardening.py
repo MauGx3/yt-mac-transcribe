@@ -55,7 +55,7 @@ class TrimMetadataTests(unittest.TestCase):
         with mock.patch("shutil.which", return_value="/usr/bin/yt-dlp"):
             yt = YouTube(Log(quiet=True), cache=c)
         proc = mock.Mock(returncode=0, stdout=json.dumps(FULL_META), stderr="")
-        with mock.patch("subprocess.run", return_value=proc):
+        with mock.patch("ytt.youtube.run_ytdlp", return_value=proc):
             self.assertIn("formats", yt.metadata("https://youtu.be/aircAruvnKk"))
         self.assertNotIn("formats", yt.metadata("https://youtu.be/aircAruvnKk"))
         for name in os.listdir(tmp):
@@ -66,7 +66,7 @@ class TrimMetadataTests(unittest.TestCase):
         with mock.patch("shutil.which", return_value="/usr/bin/yt-dlp"):
             yt = YouTube(Log(quiet=True))
         proc = mock.Mock(returncode=1, stdout="", stderr="ERROR: HTTP Error 429: Too Many Requests")
-        with mock.patch("subprocess.run", return_value=proc), self.assertRaises(RateLimited):
+        with mock.patch("ytt.youtube.run_ytdlp", return_value=proc), self.assertRaises(RateLimited):
             yt.metadata("https://youtu.be/aircAruvnKk")
 
 
@@ -187,7 +187,6 @@ class ReportEscapingTests(unittest.TestCase):
 class BatchDelayTests(unittest.TestCase):
     def test_no_pause_after_a_video_served_from_cache(self):
         yt = mock.Mock(requests=0)
-        yt.prefetch_metadata.return_value = 0
         sleeps = []
         with mock.patch.object(cli, "YouTube", return_value=yt), mock.patch.object(
             cli, "process_one", return_value=(object(), [])

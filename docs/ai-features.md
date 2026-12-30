@@ -292,11 +292,13 @@ without **AI unsure** labels.
   passed. Use the same path in the command as in
   [the setup](#set-up-the-ai-model-once), for example `~/.venvs/ytt-ai/bin/python`.
 - **"local rewrite failed: … timed out":** add `--rewrite-timeout 1800` before
-  `--rewrite-command`, or try a smaller model.
+  `--rewrite-command`, or try a smaller model. Run the same command again to
+  continue: the helper keeps the parts it finished for about a week.
+  ([What is saved, and how to delete it](local-rewriting.md#saved-chunks-and-privacy))
 - **A rewrite fails because of the number of segments:** the model returned more
-  or fewer lines than it was given. The helper already retries. Add
-  `--keep-original-on-failure` after the helper's path to keep the original text
-  for chunks that still fail.
+  or fewer lines than it was given. The helper already tries again with smaller
+  parts. Add `--keep-original-on-failure` after the helper's path to keep the
+  original text for the lines that still fail.
 - **The Mac becomes very slow, or the model crashes:** it's probably too big for
   your memory. Try a smaller one, such as `mlx-community/Qwen2.5-1.5B-Instruct-4bit`.
 - **The enhance option is greyed out in the app:** fill in **Local rewrite command**

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from typing import List, Optional, Sequence
 
@@ -44,6 +45,7 @@ def rewrite_transcript(
     transcript: Transcript,
     command: Sequence[str],
     timeout: Optional[int] = 300,
+    no_cache: bool = False,
 ) -> Transcript:
     """Rewrite transcript text with a local model command.
 
@@ -52,6 +54,8 @@ def rewrite_transcript(
     ``uncertain`` list of character spans the model was unsure about (protocol
     v2, see docs/local-rewriting.md). Segment timings remain local and
     are copied from the original transcript so subtitle alignment is unchanged.
+    ``no_cache`` sets ``YTT_NO_CACHE=1`` for the command. It is a variable, not
+    a flag, so commands that don't know it are unaffected.
     """
     if not command:
         raise ValueError("rewrite command is empty")
@@ -61,6 +65,7 @@ def rewrite_transcript(
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=dict(os.environ, YTT_NO_CACHE="1") if no_cache else None,
     )
     if proc.returncode != 0:
         detail = (proc.stderr or "").strip() or "local rewrite command failed"

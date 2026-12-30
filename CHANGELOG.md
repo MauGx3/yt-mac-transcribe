@@ -41,6 +41,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - HTML review report: every rewrite also writes `<name>.review.html`, a
   self-contained page with both labels, keep/reject per change, and a
   "Download Reviewed" button. `ytt --review-report FILE` rebuilds it.
+- `tools/rewrite_with_local_model.py` saves finished chunks, so a rewrite that
+  was stopped continues where it left off. The cleaned-up text stays in the
+  cache folder for about a week; `ytt --clear-cache` deletes it, and
+  `--no-cache` (on `ytt` or the runner) turns saving off.
+- `tools/rewrite_with_local_model.py` splits a chunk in half, down to single
+  lines, when the reply has the wrong number of lines, instead of repeating the
+  same prompt and discarding the whole rewrite. At most 100 extra model calls per
+  run. `--keep-original-on-failure` now keeps only the lines that still fail.
 
 ### Changed
 
@@ -53,6 +61,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A batch or playlist run where some videos fail now exits `3` instead of `0`.
   The macOS app accepts `3` for batch and playlist runs and keeps the
   transcripts that were written.
+- Batches and playlists write the first transcript after a few seconds instead
+  of reading every video's details first. Videos are spaced to about 45
+  requests a minute at most by default; `--delay` is the shortest pause, and a
+  video that takes extra requests is followed by a longer one.
+  Stopping `ytt`, also with Cancel in the macOS app, stops `yt-dlp` too.
+- Running a video again within a day no longer asks YouTube for its details if
+  its captions are cached; creator captions in the first `--langs` language
+  count for the whole cache lifetime. `--no-cache` still refetches.
+- Every link to a video now shares one cache entry, so a `youtu.be` link or one
+  with `&t=90s` no longer fetches a cached video again.
+
+- The path of each file is printed as soon as it is written, also into a pipe
+  such as `ytt … | while read -r file`.
+
+### Fixed
+
+- A link copied while a playlist is open (`watch?v=…&list=…`) now gives that
+  video. `ytt` used to read the whole playlist and then write nothing.
+  `--playlist` still gives all its videos.
+- A link to a channel or playlist without `--playlist` now ends with an error
+  that says to add it. With local speech recognition, `ytt` could save one
+  video's speech under the channel's name.
+- A caption server that never answers now usually costs about two minutes per
+  video instead of more than seven: after a timeout `ytt` goes straight to
+  `yt-dlp` rather than trying every caption format, and stops that after a
+  minute.
+- One failed caption download no longer leaves an unreadable copy in the cache
+  that made the video look caption-less for a week. Such entries left by older
+  versions are ignored.
+
+### Fixed
+
+- Malformed captions no longer stall parsing: many unclosed `<` in a VTT or SRT
+  cue, or one very long line followed by many short repeats of it, now take
+  linear time. Transcripts are unchanged.
 
 ## [0.1.0] - 2026-11-03
 

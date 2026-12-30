@@ -25,6 +25,10 @@ DEFAULT_TTL = 7 * 24 * 3600  # one week
 # yt-dlp metadata embeds signed timedtext URLs that expire within hours, so
 # it must not live as long as the caption payloads themselves.
 META_TTL = 3600  # one hour
+# Expired metadata may still name the caption track to use when that track's
+# payload is cached: the stale URLs are not needed then. Only for a day,
+# because a better track (creator captions) may have been added since.
+REUSE_META_TTL = 24 * 3600
 
 
 # Expired entries are deleted at most this often (checked via a marker file).
@@ -82,6 +86,16 @@ class Cache:
         except OSError:
             self.misses += 1
             return None
+
+    def has(self, *parts: str, ttl: Optional[int] = None) -> bool:
+        """Whether an unexpired entry exists, without reading it."""
+        if not self.enabled:
+            return False
+        limit = self.ttl if ttl is None else min(ttl, self.ttl)
+        try:
+            return time.time() - os.path.getmtime(self._path(*parts) + ".txt") <= limit
+        except OSError:
+            return False
 
     def set_text(self, value: str, *parts: str) -> None:
         if not self.enabled:

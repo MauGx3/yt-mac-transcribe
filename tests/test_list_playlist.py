@@ -42,7 +42,7 @@ class TestPlaylistCommands(unittest.TestCase):
         with mock.patch("shutil.which", return_value="/usr/bin/yt-dlp"):
             yt = YouTube(Log(quiet=True))
         done = mock.Mock(returncode=0, stdout=stdout, stderr="")
-        with mock.patch("subprocess.run", return_value=done) as run:
+        with mock.patch("ytt.youtube.run_ytdlp", return_value=done) as run:
             result = getattr(yt, name)(self.URL)
         cmd = run.call_args[0][0]
         self.assertEqual(cmd[-2:], ["--", self.URL])

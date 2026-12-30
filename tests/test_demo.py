@@ -124,6 +124,11 @@ class TestASRBenchmark(unittest.TestCase):
 
 
 class TestLLMBenchmark(unittest.TestCase):
+    def test_llm_benchmark_never_times_saved_replies(self):
+        with mock.patch.object(demo, "rewrite_transcript", side_effect=ValueError("x")) as call:
+            demo.run_llm_benchmark(["r"], [{"model": "m", "status": "pending"}], Log(True))
+        self.assertIs(call.call_args[1]["no_cache"], True)
+
     def test_fake_runner_fixes_everything(self):
         with tempfile.TemporaryDirectory() as tmp:
             runner = fake_runner(tmp, demo.SAMPLE_SEGMENTS)

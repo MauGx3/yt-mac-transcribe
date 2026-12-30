@@ -80,6 +80,16 @@ def _ts_to_ms(h: str, m: str, s: str, frac: str) -> int:
     return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + ms
 
 
+def _strip_tags(text: str) -> str:
+    """Remove <...> tags.
+
+    Nothing after the last ">" can match, and scanning it is quadratic when
+    a malformed cue holds many unclosed "<".
+    """
+    cut = text.rfind(">") + 1
+    return _TAG_RE.sub("", text[:cut]) + text[cut:]
+
+
 def parse_vtt(text: str) -> List[Segment]:
     """Parse WebVTT (used only when json3 is unavailable for a track)."""
     if isinstance(text, (bytes, bytearray)):
@@ -104,7 +114,7 @@ def parse_vtt(text: str) -> List[Segment]:
         end = _ts_to_ms(m.group(5), m.group(6), m.group(7), m.group(8))
         body = " ".join(lines[idx + 1 :])
         body = _VTT_TIMESTAMP_RE.sub("", body)
-        body = _TAG_RE.sub("", body)
+        body = _strip_tags(body)
         body = normalize_text(body)
         if body:
             segments.append(Segment(start, end, body))
@@ -125,7 +135,7 @@ def parse_srt(text: str) -> List[Segment]:
         start = _ts_to_ms(m.group(1), m.group(2), m.group(3), m.group(4))
         end = _ts_to_ms(m.group(5), m.group(6), m.group(7), m.group(8))
         body = block[m.end() :].strip()
-        body = _TAG_RE.sub("", body)
+        body = _strip_tags(body)
         body = normalize_text(body)
         if body:
             segments.append(Segment(start, end, body))
