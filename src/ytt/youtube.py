@@ -46,6 +46,11 @@ class InvalidURL(ValueError):
 
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# The same bare playlist IDs yt-dlp recognises.
+_PLAYLIST_ID_RE = re.compile(
+    r"^(?:(?:PL|LL|EC|UU|FL|RD|UL|TL|PU|OLAK5uy_)[A-Za-z0-9_-]{10,}|RDMM|WL|LL|LM)$"
+)
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def validate_url(raw: str) -> str:
@@ -53,7 +58,9 @@ def validate_url(raw: str) -> str:
 
     URLs end up as yt-dlp arguments, and a batch-file line such as
     ``--exec=...`` must never be read as an option. Only http(s) URLs on
-    YouTube hosts and bare 11-character video IDs are accepted.
+    YouTube hosts (``https://`` is added when the scheme is missing), bare
+    11-character video IDs and bare playlist IDs are accepted, so the result
+    always starts with ``http``.
     """
     url = (raw or "").strip()
     if not url:
@@ -62,7 +69,14 @@ def validate_url(raw: str) -> str:
         return "https://www.youtube.com/watch?v=%s" % url
     if url.startswith("-"):
         raise InvalidURL("not a URL: %r" % url)
-    parts = urllib.parse.urlsplit(url)
+    if _PLAYLIST_ID_RE.match(url):
+        return "https://www.youtube.com/playlist?list=%s" % url
+    if not _SCHEME_RE.match(url):
+        url = "https://" + (url[2:] if url.startswith("//") else url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError as exc:  # e.g. "http://[bad"
+        raise InvalidURL("not a YouTube URL: %r" % url) from exc
     host = (parts.hostname or "").lower()
     if parts.scheme not in ("http", "https") or not any(
         host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS
