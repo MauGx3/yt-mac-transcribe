@@ -109,13 +109,13 @@ final class StubRunner: TranscriptionRunning {
         return transcriptionResult
     }
 
-    private(set) var batchCalls: [(urls: [String], playlist: Bool)] = []
-    var batchResult: [TranscriptFiles] = []
+    func transcribeQueued(url: String, settings: AppSettings) async throws -> TranscriptFiles {
+        try await transcribe(url: url, settings: settings)
+    }
 
-    func transcribeMany(urls: [String], playlist: Bool, settings: AppSettings) async throws -> [TranscriptFiles] {
-        batchCalls.append((urls, playlist))
+    func playlistEntries(url: String, settings: AppSettings) async throws -> [PlaylistEntry] {
         if let error { throw error }
-        return batchResult
+        return []
     }
 
     func review(url: String, settings: AppSettings) async throws -> TranscriptFiles {

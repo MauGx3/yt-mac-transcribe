@@ -1,6 +1,7 @@
 // [AI-GENERATED] Claude Code agent; pending human review.
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum InputMode: String, CaseIterable, Identifiable {
     case video = "Video"
@@ -20,6 +21,8 @@ struct ContentView: View {
     @State private var batchText = ""
     @State private var mode: InputMode = .video
     @State private var preview: String?
+    @State private var importingBatchFile = false
+    @State private var importError: String?
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -32,7 +35,12 @@ struct ContentView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 composer
-                RunCard { runCardContent }
+                if !model.queue.isEmpty {
+                    QueueCard(queue: model.queue, isBusy: isBusy, showLibrary: showLibrary)
+                }
+                if mode == .video || model.queue.isEmpty {
+                    RunCard { runCardContent }
+                }
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(32)
@@ -78,10 +86,27 @@ struct ContentView: View {
                     .appPrimaryButtonStyle()
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isBusy || !hasInput)
+                    .disabled(!canSubmit)
                 }
                 if mode == .batch {
-                    Text("One URL per line. Text after # is ignored.")
+                    HStack(spacing: 8) {
+                        Text("One URL per line. Text after # is ignored. Playlist links are expanded.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Import List…") { importingBatchFile = true }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .disabled(isBusy)
+                            .help("Load links from a text file, one per line, as used by ytt --batch")
+                    }
+                    if let importError {
+                        Label(importError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if mode == .video, model.queue.isRunning {
+                    Text("The queue is running. Add this video in Batch mode, or wait until the queue finishes.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -90,6 +115,26 @@ struct ContentView: View {
             .appGlass(in: .rect(cornerRadius: 20))
         }
         .animation(.smooth, value: mode)
+        .fileImporter(isPresented: $importingBatchFile, allowedContentTypes: [.plainText, .text]) { result in
+            importBatchFile(result)
+        }
+    }
+
+    private func importBatchFile(_ result: Result<URL, Error>) {
+        importError = nil
+        do {
+            let file = try result.get()
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            let text = try String(contentsOf: file, encoding: .utf8)
+            guard !URLInput.parse(text).isEmpty else {
+                importError = "No links found in \(file.lastPathComponent)."
+                return
+            }
+            batchText = batchText.isEmpty ? text : batchText + "\n" + text
+        } catch {
+            importError = "Couldn't read that file. \(error.localizedDescription)"
+        }
     }
 
     @ViewBuilder
@@ -142,31 +187,18 @@ struct ContentView: View {
         case .idle:
             VStack(alignment: .leading, spacing: 6) {
                 Label("Ready", systemImage: "checkmark.circle").font(.headline)
-                Text("Transcripts are saved in \(model.settings.outputDirectory.path) and listed in the Library.")
+                Text("Transcripts are saved in \(model.settings.outputDirectory.path) and listed in the Library. Playlists and lists of links run one video at a time in a queue.")
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
         case .transcribing:
-            progressRow("Transcribing…", detail: "Fetching captions, or transcribing the audio when there are none.")
+            progressRow("Transcribing…", detail: model.progress ?? "Fetching captions, or transcribing the audio when there are none.")
         case .rewriting:
-            progressRow("Enhancing transcript…", detail: "Your local model is rewriting the transcript. The original is already saved.")
+            progressRow("Enhancing transcript…", detail: model.progress ?? "Your local model is rewriting the transcript. The original is already saved.")
         case let .awaitingReviewChoice(files):
             enhanceChoice(files)
         case let .completed(files):
             completed(files)
-        case let .completedBatch(summary):
-            VStack(alignment: .leading, spacing: 10) {
-                Label(batchTitle(summary), systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.green)
-                HStack {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting(summary.files.flatMap { [$0.original] + $0.extras })
-                    }
-                    Button("Open Library", action: showLibrary)
-                }
-                .appSecondaryButtonStyle()
-            }
         case let .failed(message):
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -185,6 +217,8 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
             }
             Spacer()
             Button("Cancel") { model.cancel() }
@@ -264,13 +298,6 @@ struct ContentView: View {
         TranscriptRecord.parseFileName(files.original).title
     }
 
-    private func batchTitle(_ summary: TranscriptionViewModel.BatchSummary) -> String {
-        switch summary.kind {
-        case .playlist: return "\(summary.files.count) transcripts saved from the playlist"
-        default: return "\(summary.files.count) of \(summary.requested) videos transcribed"
-        }
-    }
-
     /// The finished transcript to preview, when it is plain text or Markdown.
     private var previewSource: URL? {
         guard case let .completed(files) = model.state else { return nil }
@@ -298,15 +325,25 @@ struct ContentView: View {
         }
     }
 
+    private var canSubmit: Bool {
+        !isBusy && hasInput && !(mode == .video && model.queue.isRunning)
+    }
+
     private func submit() {
-        guard !isBusy, hasInput else { return }
+        guard canSubmit else { return }
+        let queue = model.queue
         switch mode {
         case .video:
             model.begin(url: url.trimmingCharacters(in: .whitespacesAndNewlines))
         case .playlist:
-            model.beginBatch(urls: [url.trimmingCharacters(in: .whitespacesAndNewlines)], playlist: true)
+            let playlist = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            url = ""
+            Task { await queue.addPlaylist(url: playlist) }
         case .batch:
-            model.beginBatch(urls: URLInput.parse(batchText), playlist: false)
+            let urls = URLInput.parse(batchText)
+            batchText = ""
+            importError = nil
+            Task { await queue.add(urls: urls, origin: .batch) }
         }
     }
 }
