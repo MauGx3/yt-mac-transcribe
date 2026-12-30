@@ -192,6 +192,8 @@ Expired metadata is still used when the caption track it selects is cached and p
 
 A payload that parses to no segments is never cached, and an existing entry like that counts as a miss, so one bad response cannot stick for a week.
 
+`tools/rewrite_with_local_model.py` saves finished chunks in the same folder (`rewrite-*.json`). It runs without the `ytt` package, so it repeats the location rules of `cache.cache_dir()`: change both together. Bump its `CACHE_FORMAT` when parsing or scoring changes.
+
 Use these commands while debugging cache behavior:
 
 ```bash

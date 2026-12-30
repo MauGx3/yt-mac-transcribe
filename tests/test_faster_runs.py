@@ -84,6 +84,20 @@ class RewriteFromTests(unittest.TestCase):
         with open(lines[1], encoding="utf-8") as fh:
             self.assertIn("HELLO THERE", fh.read())
 
+    def test_no_cache_reaches_the_command_as_a_variable(self):
+        script = (
+            "import json,os,sys; n=len(json.load(sys.stdin)['segments']); "
+            "v=os.environ.get('YTT_NO_CACHE','unset'); "
+            "print(json.dumps({'segments':[{'text':v}]*n}))"
+        )
+        command = ["--rewrite-command", sys.executable, "-c", script]
+        with mock.patch.dict(os.environ):
+            os.environ.pop("YTT_NO_CACHE", None)
+            for flags, seen in (([], "unset"), (["--no-cache"], "1")):
+                _, lines = self.run_cli("-f", "txt", *flags, *command)
+                with open(lines[1], encoding="utf-8") as fh:
+                    self.assertIn(seen, fh.read())
+
     def test_needs_rewrite_command(self):
         code, _ = self.run_cli()
         self.assertEqual(code, 2)

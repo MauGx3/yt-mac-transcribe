@@ -201,7 +201,8 @@ The original transcript is always saved first, so you don't lose it. Common
 causes:
 
 - **Timeout:** long videos can take more than the default five minutes. Add
-  `--rewrite-timeout 1800`, placed *before* `--rewrite-command`.
+  `--rewrite-timeout 1800`, placed *before* `--rewrite-command`. The bundled
+  runner continues from the parts it had finished.
 - **Options in the wrong place:** everything after `--rewrite-command` is sent
   to the model runner. Put `-f`, `-o` and other `ytt` options before it.
 - **`No module named 'mlx_lm'`:** the bundled runner needs MLX-LM installed
@@ -210,8 +211,9 @@ causes:
   [AI setup](ai-features.md#set-up-the-ai-model-once) and pass
   `~/.venvs/ytt-ai/bin/python`.
 - **Wrong number of segments:** the model returned more or fewer lines than it
-  was given. The bundled runner retries. Add `--keep-original-on-failure` after
-  the runner's path to keep the original text for chunks that still fail.
+  was given. The bundled runner tries again with smaller parts. Add
+  `--keep-original-on-failure` after the runner's path to keep the original text
+  for the lines that still fail.
 
 See the [AI features guide](ai-features.md#problems) for more, and
 [local-rewriting.md](local-rewriting.md#failure-behavior) for the technical
